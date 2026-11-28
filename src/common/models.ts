@@ -33,6 +33,9 @@ export interface Commit {
   subject: string;
   body: string;
   refs: RefChip[];       // %D 解析结果
+  /** 远端推送状态（v0.39）：true=已被远程跟踪分支包含；false=本地独有（未推送）；
+   *  undefined=未知（仓库无远程跟踪分支 / rev-list 失败，UI 不展示）。 */
+  pushed?: boolean;
   /** Webview 侧 lanes.ts 填充 */
   lane?: number;
   row?: number;
@@ -64,16 +67,19 @@ export interface TagInfo {
 }
 
 /**
- * 图形范围（Issue #24）：all=全部引用（--all）；local=本地分支+各自上游；
- * current=当前分支+其上游。ref 精选（单 ref）优先于 scopeMode。
+ * 图形分支范围（SourceTree 样式）：all=所有分支；current=当前分支。
+ * 远程可见性由 includeRemote 正交控制（false 时不把上游/远程引用加入起点）。
+ * 旧值 'local' 由宿主 readConfig 归一化为 all+includeRemote:false；ref 精选（单 ref）优先于范围。
  */
-export type GraphScope = 'all' | 'local' | 'current';
+export type GraphScope = 'all' | 'current';
 
 /** 提交列表筛选：ref（分支/远程/标签）+ 范围 + 作者多选 + 时间段 + 纯提交（隐藏合并提交） */
 export interface LogFilter {
   ref: string | null;
   /** ref 非空时忽略；缺省视为 'all'（宿主侧 defaultFilter 以配置补齐） */
   scopeMode?: GraphScope;
+  /** 是否包含远程引用：all=true → --all；all=false → 仅本地分支；current=true → 当前分支+上游；current=false → 仅当前分支。缺省视为 true */
+  includeRemote?: boolean;
   authors: string[];
   since: string;    // YYYY-MM-DD 或空
   until: string;    // YYYY-MM-DD 或空
@@ -91,6 +97,8 @@ export interface RepoState {
   filterRef: string | null;
   /** 当前图形范围（Issue #24；ref 精选时仍回显最近的范围档） */
   scopeMode?: GraphScope;
+  /** 当前是否包含远程引用（与 scopeMode 正交；ref 精选时仍回显最近值） */
+  includeRemote?: boolean;
   logFilter: { authors: string[]; since: string; until: string; noMerges: boolean };
   commits: Commit[];         // 已加载首页（后续经 commitsAppend 追加）
   commitsLoaded: number;

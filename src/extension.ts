@@ -13,9 +13,25 @@ export function activate(context: vscode.ExtensionContext): void {
   const tree = new ReposTreeProvider();
   const treeView = vscode.window.createTreeView('gitboard.repos', { treeDataProvider: tree });
   tree.bindView(treeView);   // 角标数据源：load 后设置活动栏图标未提交改动数
+  // 启动即加载（不等侧栏可见）：活动栏角标随窗口启动直接出现
+  tree.refresh();
+
+  // 工作区文件变化（保存/增删/改名，暂存等操作写 .git/index 同样触发）→
+  // 去抖刷新角标：主面板未打开时 onDidState 不会来，否则角标会一直陈旧
+  let badgeTimer: NodeJS.Timeout | undefined;
+  const badgeRefresh = (): void => {
+    if (badgeTimer) clearTimeout(badgeTimer);
+    badgeTimer = setTimeout(() => { badgeTimer = undefined; tree.refresh(); }, 500);
+  };
+  const fw = vscode.workspace.createFileSystemWatcher('**');
+  fw.onDidChange(badgeRefresh);
+  fw.onDidCreate(badgeRefresh);
+  fw.onDidDelete(badgeRefresh);
 
   context.subscriptions.push(
     treeView,
+    fw,
+    { dispose(): void { if (badgeTimer) clearTimeout(badgeTimer); } },
     treeView.onDidChangeVisibility(e => {
       if (!e.visible) return;
       GraphPanel.show(context);

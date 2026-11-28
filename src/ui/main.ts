@@ -43,15 +43,27 @@ const app: App = {
   },
   setFilter(ref) {
     if (S.state) S.state.filterRef = ref;
-    // 范围档随请求透传（Issue #24）：宿主侧 ref 非空时忽略 scopeMode
-    void rpc('setFilter', { ref, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, ...S.logFilter }).catch(showErr);
+    // 范围档随请求透传（Issue #24）：宿主侧 ref 非空时忽略 scopeMode/includeRemote
+    void rpc('setFilter', { ref, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, includeRemote: S.state?.includeRemote ?? S.config.graphShowRemote, ...S.logFilter }).catch(showErr);
   },
   setScope(mode) {
     if (S.state) {
       S.state.scopeMode = mode;
-      S.state.filterRef = null;   // 切范围即退出单 ref 精选（"全部/本地/当前"与具体 ref 互斥）
+      S.state.filterRef = null;   // 切范围即退出单 ref 精选（范围与具体 ref 互斥）
     }
-    void rpc('setFilter', { ref: null, scopeMode: mode, ...S.logFilter }).catch(showErr);
+    void rpc('setFilter', { ref: null, scopeMode: mode, includeRemote: S.state?.includeRemote ?? S.config.graphShowRemote, ...S.logFilter }).catch(showErr);
+  },
+  setRemoteVisible(v) {
+    if (S.state) S.state.includeRemote = v;   // ref 精选优先于范围：此处不清 ref，退出精选后即生效
+    void rpc('setFilter', { ref: S.state?.filterRef ?? null, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, includeRemote: v, ...S.logFilter }).catch(showErr);
+  },
+  setScopeRemote(mode, remote) {
+    if (S.state) {
+      S.state.scopeMode = mode;
+      S.state.includeRemote = remote;
+      S.state.filterRef = null;
+    }
+    void rpc('setFilter', { ref: null, scopeMode: mode, includeRemote: remote, ...S.logFilter }).catch(showErr);
   },
   setLogFilter(f) {
     const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,7 +73,7 @@ const app: App = {
       until: DATE.test(f.until) ? f.until : '',
       noMerges: f.noMerges ?? S.logFilter.noMerges,
     };
-    void rpc('setFilter', { ref: S.state?.filterRef ?? null, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, ...S.logFilter }).catch(showErr);
+    void rpc('setFilter', { ref: S.state?.filterRef ?? null, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, includeRemote: S.state?.includeRemote ?? S.config.graphShowRemote, ...S.logFilter }).catch(showErr);
   },
   selectCommit(sha) {
     S.selectedSha = sha;
@@ -480,6 +492,9 @@ const app: App = {
   },
   projectOpen(id, newWindow) {
     void rpc('projects.open', { id, newWindow }).catch(showErr);
+  },
+  projectReorder(ids) {
+    void rpc('projects.reorder', { ids }).catch(showErr);
   },
   // ---------- 文件历史页（v0.14） ----------
   filesNavigate(dir, opts) {

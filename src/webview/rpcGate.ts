@@ -17,6 +17,7 @@ export const GIT_FREE_CMDS: ReadonlySet<string> = new Set([
   'projects.remove',
   'projects.pickFolder',
   'projects.open',
+  'projects.reorder',
   // 界面偏好持久化（globalState only）
   'ui:saveColWidths',
   'ui:saveDetailPct',

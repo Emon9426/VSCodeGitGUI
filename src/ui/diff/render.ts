@@ -1,6 +1,8 @@
 /** 内联 unified diff 渲染（设计方案 7.2）。紧凑模式只显示增删行，无差异段落折叠为 ⋯。
  *  v0.7.2：行数超阈值时分块挂载（首块 500 行 + “展开剩余”），避免一次挂载数千节点。 */
 import type { DiffPayload, DiffLine } from '../../common/models';
+import type { DiffRow } from './pair';
+import { pairHunkLines } from './pair';
 import { S } from '../state';
 import { el, clearChildren } from '../util';
 
@@ -41,23 +43,25 @@ export function renderDiff(
   for (const hunk of payload.diff.hunks) {
     rows.push(el('div', 'gg-dl hunk', hunk.header));
 
+    // 配对后的行序列：紧邻 del+add 块 → 修改 M（浅黄）；纯增 A / 纯删 D
+    const paired = pairHunkLines(hunk.lines);
     if (!compact) {
-      for (const line of hunk.lines) rows.push(lineRow(line));
+      for (const row of paired) rows.push(lineRow(row));
       continue;
     }
     // 紧凑模式：跳过上下文行，在断层处插入 ⋯ 行（标注下一处差异的行号）
     let gapPending = false;
     let shown = 0;
-    for (const line of hunk.lines) {
-      if (line.kind === 'ctx') {
+    for (const row of paired) {
+      if (row.kind === 'ctx') {
         gapPending = true;
         continue;
       }
       if (gapPending && shown > 0) {
-        rows.push(gapRow(line));
+        rows.push(gapRow(row.line));
       }
       gapPending = false;
-      rows.push(lineRow(line));
+      rows.push(lineRow(row));
       shown++;
     }
   }
@@ -83,18 +87,31 @@ export function renderDiff(
   appendChunk();
 }
 
-function lineRow(line: DiffLine): HTMLElement {
-  const row = el('div', `gg-dl ${line.kind}`);
+function lineRow(row: DiffRow): HTMLElement {
+  const isMod = row.kind === 'mod-old' || row.kind === 'mod-new';
+  const cls = isMod ? 'mod' : row.kind;
+  const line = el('div', `gg-dl ${cls}${isMod ? ` ${row.kind}` : ''}`);
   // 行号双列包一层 sticky：横向滚动长行时行号固定在左缘（背景不透明，遮挡滚过的文字）
   const nos = el('span', 'gg-lnos');
-  const oldNo = el('span', 'gg-ln', line.oldNo !== undefined ? String(line.oldNo) : '');
-  const newNo = el('span', 'gg-ln', line.newNo !== undefined ? String(line.newNo) : '');
+  const oldNo = el('span', 'gg-ln', row.line.oldNo !== undefined ? String(row.line.oldNo) : '');
+  const newNo = el('span', 'gg-ln', row.line.newNo !== undefined ? String(row.line.newNo) : '');
   nos.append(oldNo, newNo);
-  const marker = el('span', 'gg-mark', line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ');
+  // 行号后标记 A/M/D（Add / Modify / Delete）
+  const mark = isMod ? 'M' : row.kind === 'add' ? 'A' : row.kind === 'del' ? 'D' : ' ';
+  const marker = el('span', 'gg-mark', mark);
   const text = el('span', 'gg-text');
-  text.textContent = line.text || ' ';
-  row.append(nos, marker, text);
-  return row;
+  if (row.chStart !== undefined && row.chEnd !== undefined) {
+    // 修改行：被更新的具体内容用更深一档的黄（.gg-ch）标出精确位置
+    text.append(
+      document.createTextNode(row.line.text.slice(0, row.chStart)),
+      el('span', 'gg-ch', row.line.text.slice(row.chStart, row.chEnd)),
+      document.createTextNode(row.line.text.slice(row.chEnd)),
+    );
+  } else {
+    text.textContent = row.line.text || ' ';
+  }
+  line.append(nos, marker, text);
+  return line;
 }
 
 function gapRow(next: DiffLine): HTMLElement {

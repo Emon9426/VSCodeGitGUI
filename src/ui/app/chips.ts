@@ -20,6 +20,12 @@ export function remoteHasLocal(name: string, localNames: Set<string> | undefined
   return i > 0 && localNames.has(name.slice(i + 1));
 }
 
+/** 未推送徽标（v0.39）：仅 pushed === false 时生成（本地独有提交）；已推送不挂标（全列表噪音），
+ *  undefined（无远端/未知）同样不挂。文本/提示由调用方注入（i18n 在 UI 层）。 */
+export function pushChip(c: Commit, text: string, title: string): ChipModel | null {
+  return c.pushed === false ? { cls: 'gg-chip push', text, title } : null;
+}
+
 export function chipModels(
   c: Commit,
   opts: { showRemoteChips: boolean; maxTagChips: number; localNames?: Set<string> },

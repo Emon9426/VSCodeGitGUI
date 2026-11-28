@@ -5,6 +5,7 @@ import { S, type App } from '../state';
 import { el, clearChildren, debounce } from '../util';
 import { setIcon, iconSvg } from '../icons';
 import { openBranchPicker } from './branchPicker';
+import type { GraphScope } from '../../common/models';
 
 export interface Toolbar {
   el: HTMLElement;
@@ -35,20 +36,25 @@ export function createToolbar(app: App): Toolbar {
   checkoutBtn.append(iconSvg('branch'), checkoutLabel);
   checkoutBtn.addEventListener('click', () => openBranchPicker(app, 'checkout'));
   checkoutBtn.dataset.kind = 'checkout';   // #33 B2 守卫态测试锚点
-  // 图形范围分段（Issue #24）：全部 / 本地 / 当前——一键直达，与单 ref 精选互斥
-  // #92：「纯提交」并入为第 4 段（视图开关）——与范围正交：pure 视图下前三段仍切范围、数据即时跟随
-  const scopeSeg = el('div', 'gg-scope-seg');
-  const scopeBtns: Record<'all' | 'local' | 'current', HTMLButtonElement> = {
-    all: el('button', 'gg-scope-btn') as HTMLButtonElement,
-    local: el('button', 'gg-scope-btn') as HTMLButtonElement,
-    current: el('button', 'gg-scope-btn') as HTMLButtonElement,
-  };
-  for (const key of ['all', 'local', 'current'] as const) {
-    scopeBtns[key].addEventListener('click', () => app.setScope(key));
-  }
+  // 图形范围（SourceTree 样式改造）：下拉 所有分支/当前分支 + Checkbox 远程分支——与单 ref 精选互斥
+  // #92：「纯提交」保留为独立开关按钮（视图切换）——与范围/远程正交，数据即时跟随
+  const scopeBox = el('div', 'gg-scope-box');
+  const scopeSel = el('select', 'gg-select gg-scope-sel') as HTMLSelectElement;
+  const scopeOptAll = el('option', undefined) as HTMLOptionElement;
+  scopeOptAll.value = 'all';
+  const scopeOptCur = el('option', undefined) as HTMLOptionElement;
+  scopeOptCur.value = 'current';
+  scopeSel.append(scopeOptAll, scopeOptCur);
+  scopeSel.addEventListener('change', () => app.setScope(scopeSel.value as GraphScope));
+  const remoteCheck = el('label', 'gg-remote-check');
+  const remoteCb = el('input') as HTMLInputElement;
+  remoteCb.type = 'checkbox';
+  const remoteLbl = el('span', 'gg-remote-lbl');
+  remoteCheck.append(remoteCb, remoteLbl);
+  remoteCb.addEventListener('change', () => app.setRemoteVisible(remoteCb.checked));
   const pureSegBtn = el('button', 'gg-scope-btn pure') as HTMLButtonElement;
   pureSegBtn.addEventListener('click', () => app.setView(S.view === 'pure' ? 'graph' : 'pure'));
-  scopeSeg.append(scopeBtns.all, scopeBtns.local, scopeBtns.current, pureSegBtn);
+  scopeBox.append(scopeSel, remoteCheck, pureSegBtn);
   // 分支筛选（Issue #24）：原生 select 换 branchPicker（搜索 + 模糊匹配 + 分组 + 范围项）
   const filterBtn = el('button', 'gg-filter-btn') as HTMLButtonElement;
   const filterLabel = el('span', 'gg-filter-label');
@@ -244,7 +250,7 @@ export function createToolbar(app: App): Toolbar {
   sideToggle.addEventListener('click', () => app.toggleSide());
 
   const left = el('div', 'gg-toolbar-left');
-  left.append(sideToggle, viewSeg, repoSel, branchLabel, checkoutBtn, scopeSeg, filterBtn, filterBox);
+  left.append(sideToggle, viewSeg, repoSel, branchLabel, checkoutBtn, scopeBox, filterBtn, filterBox);
   const right = el('div', 'gg-toolbar-right');
   right.append(fetchBtn, pullBtn, pushBtn, prBtn, pullHistBtn, refreshBtn, langBtn, gearBtn, versionLabel);
   root.append(left, right);
@@ -310,16 +316,18 @@ export function createToolbar(app: App): Toolbar {
       branchText.textContent = '';
       branchBadge.classList.add('hidden');
     }
-    // 图形范围分段（Issue #24）：文案/提示随语言刷新；单 ref 精选时三档全不亮（由筛选按钮表达）
+    // 图形范围（SourceTree 样式）：下拉/Checkbox 文案与选中态随语言、宿主回推刷新；
+    // 单 ref 精选时整组淡化（ref 优先于范围，下拉换选即退出精选、Checkbox 不退出）
     const scope = st?.scopeMode ?? S.config.graphBranchScope;
-    const scopeKeys: ['all', 'local', 'current'] = ['all', 'local', 'current'];
-    for (const key of scopeKeys) {
-      const btn = scopeBtns[key];
-      btn.textContent = S.t(`scope${key[0].toUpperCase()}${key.slice(1)}`);
-      btn.title = S.t(`scope${key[0].toUpperCase()}${key.slice(1)}Tip`);
-      btn.classList.toggle('on', !st?.filterRef && scope === key);
-    }
-    // #92 第 4 段「纯提交」：视图开关（与前三段的范围单选语义不同，CSS 加双线区隔）
+    scopeSel.value = scope === 'current' ? 'current' : 'all';
+    scopeOptAll.textContent = S.t('scopeAll');
+    scopeOptCur.textContent = S.t('scopeCurrent');
+    scopeSel.title = scope === 'current' ? S.t('scopeCurrentTip') : S.t('scopeAllTip');
+    remoteLbl.textContent = S.t('scopeRemoteCheck');
+    remoteCheck.title = S.t('scopeRemoteCheckTip');
+    remoteCb.checked = st ? (st.includeRemote ?? true) : S.config.graphShowRemote;
+    scopeBox.classList.toggle('inactive', !!st?.filterRef);
+    // #92「纯提交」：独立视图开关（与范围/远程正交，双线区隔视觉保留）
     pureSegBtn.textContent = S.t('viewPure');
     pureSegBtn.title = S.t('viewPureTip');
     pureSegBtn.classList.toggle('on', S.view === 'pure');

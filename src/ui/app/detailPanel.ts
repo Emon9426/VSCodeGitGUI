@@ -171,6 +171,15 @@ export function createDetailPanel(app: App): DetailPanel {
       summary.appendChild(r);
     };
     row(S.t('shaLabel'), d.sha, true);
+    // 远端推送状态（v0.39）：undefined（无远端/未知）不显示该行
+    if (d.pushed !== undefined) {
+      const r = el('div', 'gg-sum-row');
+      r.appendChild(el('span', 'gg-sum-label', S.t('pushStateLabel')));
+      const v = el('span', `gg-sum-value ${d.pushed ? 'push-ok' : 'push-pending'}`, d.pushed ? S.t('pushStatePushed') : S.t('pushStateUnpushed'));
+      v.title = d.pushed ? S.t('pushStatePushedTip') : S.t('pushStateUnpushedTip');
+      r.appendChild(v);
+      summary.appendChild(r);
+    }
     row(S.t('author'), `${d.author.name} <${d.author.email}>`);
     row(S.t('authorDate'), ft(d.author.date));
     row(S.t('committer'), `${d.committer.name} <${d.committer.email}>`);

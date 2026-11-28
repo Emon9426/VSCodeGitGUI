@@ -15,10 +15,10 @@ GitBoard-*.html
 .mimosa/**
 .playwright-mcp/**
 .zcode/**
+.qoder/**
 AGENTS.md
 docs/**
 scripts/**
 svg2png.js
-res/screenshots/**
 prototype/**
 e2e-*.png

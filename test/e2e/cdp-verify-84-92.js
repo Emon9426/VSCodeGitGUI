@@ -161,36 +161,45 @@ const waitEval = async (E, js, timeout, step = 400) => {
       localsHead: !![...bp.querySelectorAll('.gg-bp-head')].find(h => /本地分支|Branches/.test(h.textContent || '')),
     };
   })()`).catch(() => ({}));
-  check('L2 filter 弹窗:范围项 graph 图标+HEAD 角标', l2f.open && !l2f.glyph && (l2f.scopeSvg || 0) >= 3 && l2f.headBadge, `scope=${l2f.scopeSvg} badge=${l2f.headBadge}`);
+  check('L2 filter 弹窗:范围项 graph 图标+HEAD 角标', l2f.open && !l2f.glyph && (l2f.scopeSvg || 0) === 4 && l2f.headBadge, `scope=${l2f.scopeSvg} badge=${l2f.headBadge}`);
   const tbIcon = await E(`!!document.querySelector('.gg-checkout-btn svg.gg-ic')`);
   check('L2 工具栏检出按钮=branch SVG(无 ⑂)', tbIcon);
   await E(`(() => { const m = document.querySelector('.gg-modal-overlay'); if (m) m.remove(); return true; })()`);
 
-  // ---------------- L5:纯提交第 4 段(#92)——放 L3 前(L3 会切分支改状态) ----------------
+  // ---------------- L5:SourceTree 样式范围组(下拉+Checkbox)与纯提交独立开关(#92 改造)——放 L3 前(L3 会切分支改状态) ----------------
   const l5 = await E(`(() => {
-    const seg = document.querySelector('.gg-scope-seg');
-    const btns = seg ? [...seg.querySelectorAll('.gg-scope-btn')] : [];
-    const pure = seg?.querySelector('.gg-scope-btn.pure');
+    const box = document.querySelector('.gg-scope-box');
+    const sel = box?.querySelector('select.gg-scope-sel');
+    const opts = sel ? [...sel.options] : [];
+    const remote = box?.querySelector('label.gg-remote-check');
+    const remoteCb = remote?.querySelector('input[type="checkbox"]');
+    const pure = box?.querySelector('.gg-scope-btn.pure');
     const viewBtns = [...document.querySelectorAll('.gg-viewseg .gg-viewseg-btn')];
     return {
-      four: btns.length === 4,
+      selOk: !!sel && sel.options.length === 2
+        && opts.some(o => o.value === 'all' && /所有分支|All branches/i.test(o.textContent || ''))
+        && opts.some(o => o.value === 'current' && /当前分支|Current branch/i.test(o.textContent || '')),
+      remoteOk: !!remote && !!remoteCb && /远程分支|Remote branches/i.test(remote.textContent || ''),
       pureLabel: /纯提交|Pure/i.test(pure?.textContent || ''),
       dbl: pure ? getComputedStyle(pure).borderLeftStyle === 'double' : false,
       viewThree: viewBtns.length === 3,
       viewNoPure: !viewBtns.some(x => /纯提交|Pure/i.test(x.textContent || '')),
     };
   })()`).catch(() => ({}));
-  check('L5 四段分段器+双线分隔', l5.four && l5.pureLabel && l5.dbl);
+  check('L5 下拉两档+远程 Checkbox+纯提交双线', l5.selOk && l5.remoteOk && l5.pureLabel && l5.dbl);
   check('L5 视图组三按钮(纯提交已移除)', l5.viewThree && l5.viewNoPure);
   await E(`document.querySelector('.gg-scope-btn.pure')?.click()`);
   await sleep(400);
-  check('L5 点第 4 段→pure 选中', await E(`document.querySelector('.gg-scope-btn.pure')?.classList.contains('on')`));
-  await E(`[...document.querySelectorAll('.gg-scope-btn')].find(b => /本地|Local/.test(b.textContent || ''))?.click()`);
-  check('L5 pure 下点「本地」→范围生效且第 4 段保持', await waitEval(E,
-    `(() => { const seg = document.querySelector('.gg-scope-seg'); const local = [...seg.querySelectorAll('.gg-scope-btn')].find(b => /本地|Local/.test(b.textContent||'')); return local?.classList.contains('on') && seg.querySelector('.gg-scope-btn.pure')?.classList.contains('on'); })()`, 6000));
+  check('L5 点纯提交→pure 选中', await E(`document.querySelector('.gg-scope-btn.pure')?.classList.contains('on')`));
+  await E(`(() => { const sel = document.querySelector('.gg-scope-box select.gg-scope-sel'); if (!sel) return false; sel.value = 'current'; sel.dispatchEvent(new Event('change')); return true; })()`);
+  check('L5 pure 下切下拉「当前分支」→范围生效且纯提交保持', await waitEval(E,
+    `(() => { const box = document.querySelector('.gg-scope-box'); const sel = box?.querySelector('select.gg-scope-sel'); return sel?.value === 'current' && box?.querySelector('.gg-scope-btn.pure')?.classList.contains('on'); })()`, 6000));
+  await E(`(() => { const cb = document.querySelector('.gg-scope-box label.gg-remote-check input'); if (!cb) return false; cb.checked = false; cb.dispatchEvent(new Event('change')); return true; })()`);
+  check('L5 勾掉 Checkbox→repoState 回推后取消勾选', await waitEval(E,
+    `(() => { const cb = document.querySelector('.gg-scope-box label.gg-remote-check input'); return cb ? cb.checked === false : false; })()`, 6000));
   await E(`document.querySelector('.gg-scope-btn.pure')?.click()`);
   await sleep(400);
-  check('L5 再点第 4 段→回图视图', await E(`!document.querySelector('.gg-scope-btn.pure')?.classList.contains('on')`));
+  check('L5 再点纯提交→回图视图', await E(`!document.querySelector('.gg-scope-btn.pure')?.classList.contains('on')`));
 
   // ---------------- L3:多选批量检出(#88)+ 阻塞模态(#89 checkout) ----------------
   await E(`document.querySelector('.gg-checkout-btn')?.click()`);
