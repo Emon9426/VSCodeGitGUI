@@ -39,8 +39,7 @@ const PORT = (() => {
  */
 const TMP = 'C:\\Users\\Emon\\AppData\\Local\\Temp\\gb104-e2e';
 const GB = path.join(TMP, 'gb104a');
-const WORK = path.join(GB, 'work');
-const BARE = path.join(GB, 'origin.git');
+const WORK = path.join(GB, 'work');   // 仅用于让 VS Code 打开该文件夹；git 调用里的仓库路径是逐处内联的字面量（见下方自检）
 const USER_DATA = path.join(TMP, 'vscode-user-106');   // 勿用 SETTINGS.split('User')——C:\Users 的 "User" 会被误切
 const SETTINGS = path.join(USER_DATA, 'User', 'settings.json');
 const CODE = 'C:\\Users\\Emon\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe';
@@ -77,6 +76,14 @@ const workLog3 = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/T
 const workShortHead = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'rev-parse', '--short', 'HEAD'], GIT_OPTS);
 const bareLogMain = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/origin.git', 'log', '--oneline', 'main'], GIT_OPTS);
 const bareLog1 = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/origin.git', 'log', '--oneline', '-1'], GIT_OPTS);
+
+// 自检：上面 git 调用里的仓库路径是逐处内联的字面量，与常量 GB / WORK 没有绑定关系——以后只改常量而漏改
+// 字面量时，git 会继续指向旧目录。这里把两者对齐校验，脱节即报错（只做比较，不进任何子进程参数）
+const normPath = (p) => p.replace(/\\/g, '/');
+if (normPath(WORK) !== 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work'
+  || normPath(path.join(GB, 'origin.git')) !== 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/origin.git') {
+  throw new Error('夹具路径常量与 git 调用里的字面量路径不一致，请同步修改');
+}
 
 // fixture 拓扑自动探测：local=含 "local ahead" 的 HEAD、base=其父、remote=bare 里含 "remote ahead" 的提交
 const SHAS = (() => {
