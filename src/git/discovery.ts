@@ -17,7 +17,7 @@ export async function discoverRepos(executor: GitExecutor, workspaceFolders: rea
   // 各文件夹并行探测（多根工作区不再串行等待；单个 spawn 慢时整体仍尽快返回）
   const found = await Promise.all(workspaceFolders.map(async folder => {
     try {
-      const r = await executor.exec(folder.uri.fsPath, ['rev-parse', '--show-toplevel']);
+      const r = await executor.run(folder.uri.fsPath, ['rev-parse', '--show-toplevel']);
       // git 返回正斜杠路径（D:/x/y）；统一规范为系统原生分隔符，
       // 否则后续 path.resolve 前缀比对（安全检查）会误判越界
       const root = path.resolve(r.stdout.trim());

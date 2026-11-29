@@ -75,11 +75,9 @@ describe.skipIf(!enabled)('文件页边界与性能', () => {
   // ---------- 用户核心场景 1：长路径 ----------
   it('P-LONG 长路径（>300 字符，core.longpaths）：浏览/历史/移动后跟随/两版比对', async () => {
     const { root, g } = mkRepo();
-    // 12 级目录 × 26 字符 ≈ 340 字符前缀
+    // 12 级目录 × 26 字符 ≈ 340 字符前缀（lsOf 接受仓库相对路径，直接用 '/' 拼接，与平台分隔符无关）
     const seg = 'abcdefghijklmnopqrstuvwxyz'.slice(0, 24);
-    let deep = '';
-    for (let i = 0; i < 12; i++) deep += seg + String(i).padStart(2, '0') + path.sep;
-    deep = deep.replace(/\\/g, '/');
+    const deep = Array.from({ length: 12 }, (_, i) => seg + String(i).padStart(2, '0') + '/').join('');
     fs.mkdirSync(path.join(root, deep), { recursive: true });
     const file = deep + '长路径中文文档.md';
     fs.writeFileSync(path.join(root, file), 'v1\n');

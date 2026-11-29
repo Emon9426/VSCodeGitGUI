@@ -37,7 +37,7 @@ function mkRepo(commits = 30): { root: string; ex: GitExecutor } {
 describe.skipIf(!enabled)('executor 截断语义（Issue #15）', () => {
   it('stdout 超上限：截断成功（exitCode 0 + truncated=true），stdout 不超上限', async () => {
     const { root, ex } = mkRepo();
-    const r = await ex.exec(root, ['log', '--format=%H %s %b'], { maxBytes: 2 * 1024 });
+    const r = await ex.run(root, ['log', '--format=%H %s %b'], { maxBytes: 2 * 1024 });
     expect(r.exitCode).toBe(0);
     expect(r.truncated).toBe(true);
     expect(r.stdout.length).toBeLessThanOrEqual(2 * 1024 + 64 * 1024);   // 上限 + 单 chunk 超调余量
@@ -45,7 +45,7 @@ describe.skipIf(!enabled)('executor 截断语义（Issue #15）', () => {
 
   it('正常输出：truncated=false', async () => {
     const { root, ex } = mkRepo();
-    const r = await ex.exec(root, ['log', '--oneline'], { maxBytes: 1024 * 1024 });
+    const r = await ex.run(root, ['log', '--oneline'], { maxBytes: 1024 * 1024 });
     expect(r.exitCode).toBe(0);
     expect(r.truncated).toBe(false);
     expect(r.stdout).toContain('c29');
@@ -55,7 +55,7 @@ describe.skipIf(!enabled)('executor 截断语义（Issue #15）', () => {
     const { root, ex } = mkRepo();
     let threw = false;
     try {
-      await ex.exec(root, ['log', '--format=%H %s %b'], { maxBytes: 2 * 1024 });
+      await ex.run(root, ['log', '--format=%H %s %b'], { maxBytes: 2 * 1024 });
     } catch (e) {
       threw = true;
       expect(isGitError(e)).toBe(false);
@@ -68,7 +68,7 @@ describe.skipIf(!enabled)('executor 截断语义（Issue #15）', () => {
   // 体量构造：format 字面量按提交数放大（40 × 30000B ≈ 1.2MB；单参数 <32767 字符防 CreateProcess 拒绝）
   it('输出 >1MB（默认 maxBytes 内）：成功返回且不截断（maxBuffer 兜底已抬高）', async () => {
     const { root, ex } = mkRepo(40);
-    const r = await ex.exec(root, ['log', `--format=${'z'.repeat(30000)}%n`], {});
+    const r = await ex.run(root, ['log', `--format=${'z'.repeat(30000)}%n`], {});
     expect(r.exitCode).toBe(0);
     expect(r.truncated).toBe(false);
     expect(r.stdout.length).toBeGreaterThan(1024 * 1024);

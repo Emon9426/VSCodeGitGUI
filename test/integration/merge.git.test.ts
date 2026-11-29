@@ -28,7 +28,7 @@ describe.skipIf(!enabled)('合并冲突冒烟', () => {
     process.env.GIT_AUTHOR_EMAIL = 'z@x.y';
     process.env.GIT_COMMITTER_NAME = '张三';
     process.env.GIT_COMMITTER_EMAIL = 'z@x.y';
-    const run = async (args: string[]) => { await exec.exec(root, args); };
+    const run = async (args: string[]) => { await exec.run(root, args); };
     await run(['init', '-b', 'main']);
     fs.writeFileSync(path.join(root, 'app.ts'), 'line1\nline2\nline3\nline4\n');
     await run(['add', '-A']);
@@ -70,15 +70,15 @@ describe.skipIf(!enabled)('合并冲突冒烟', () => {
     expect(base).toContain('line2\n');
 
     // 4) 语义侧解决（panel.sideToOurs 的 merge 映射：mine → --ours）
-    await exec.exec(root, ['checkout', '--ours', '--', 'app.ts']);
-    await exec.exec(root, ['add', '--', 'app.ts']);
+    await exec.run(root, ['checkout', '--ours', '--', 'app.ts']);
+    await exec.run(root, ['add', '--', 'app.ts']);
     const after = await svc.workingCopyOf(root);
     expect(after.conflicts).toHaveLength(0);
     expect(after.merging).toBe(false);
     expect(after.mergeActive).toBe(true);   // MERGE_HEAD 仍在 →「待完成合并」
 
     // 5) 完成合并（merge.finish 对应 commit --no-edit）
-    await exec.exec(root, ['commit', '--no-edit']);
+    await exec.run(root, ['commit', '--no-edit']);
     expect(svc.mergeActiveOf(root)).toBe(false);
     const wcDone = await svc.workingCopyOf(root);
     expect(wcDone.merging).toBe(false);
@@ -88,28 +88,28 @@ describe.skipIf(!enabled)('合并冲突冒烟', () => {
   it('语义选侧内容级验证（v0.18.1 回归：选谁得谁）', async () => {
     await setupConflict();
     const checkout = async (sideTheirs: boolean) => {
-      await exec.exec(root, ['checkout', semanticToOurs('merge', sideTheirs) ? '--ours' : '--theirs', '--', 'app.ts']);
-      await exec.exec(root, ['add', '--', 'app.ts']);
+      await exec.run(root, ['checkout', semanticToOurs('merge', sideTheirs) ? '--ours' : '--theirs', '--', 'app.ts']);
+      await exec.run(root, ['add', '--', 'app.ts']);
       return fs.readFileSync(path.join(root, 'app.ts'), 'utf8');
     };
     // 选"他人的"（sideTheirs=true）→ --theirs → 文件必须是 feature（远端侧）内容
     expect(await checkout(true)).toContain('line2-FEATURE');
     // 重建冲突后再选"我的"（sideTheirs=false）→ --ours → 文件必须是 main（本地侧）内容
-    await exec.exec(root, ['merge', '--abort']);
-    try { await exec.exec(root, ['merge', '--no-edit', 'feature']); } catch { /* 冲突即预期 */ }
+    await exec.run(root, ['merge', '--abort']);
+    try { await exec.run(root, ['merge', '--no-edit', 'feature']); } catch { /* 冲突即预期 */ }
     expect(await checkout(false)).toContain('line2-MAIN');
-    await exec.exec(root, ['merge', '--abort']);
+    await exec.run(root, ['merge', '--abort']);
   });
 
   it('rebase 语义反转 + rebase --abort 还原', async () => {
     await setupConflict();
     // 中止当前 merge → 改走 rebase 制造冲突（在 main 之上重放 feature 提交）
-    await exec.exec(root, ['merge', '--abort']);
+    await exec.run(root, ['merge', '--abort']);
     expect(svc.mergeKindOf(root)).not.toBe('merge');
 
     // rebase（重放 feature 的提交，line2 冲突）
-    try { await exec.exec(root, ['checkout', 'feature']); } catch { /* ignore */ }
-    try { await exec.exec(root, ['rebase', 'main']); } catch { /* 冲突即预期 */ }
+    try { await exec.run(root, ['checkout', 'feature']); } catch { /* ignore */ }
+    try { await exec.run(root, ['rebase', 'main']); } catch { /* 冲突即预期 */ }
     expect(svc.mergeKindOf(root)).toBe('rebase');
 
     const wc = await svc.workingCopyOf(root);
@@ -123,7 +123,7 @@ describe.skipIf(!enabled)('合并冲突冒烟', () => {
     expect(stage2).toContain('line2-MAIN');      // 基底（main）
 
     // mergeAbort 对应命令还原
-    await exec.exec(root, ['rebase', '--abort']);
+    await exec.run(root, ['rebase', '--abort']);
     const after = await svc.workingCopyOf(root);
     expect(after.merging).toBe(false);
     expect(after.mergeActive).toBe(false);
