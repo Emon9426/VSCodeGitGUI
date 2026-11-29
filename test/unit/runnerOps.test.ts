@@ -100,14 +100,12 @@ class FakeCore {
   }
 }
 
-/** 假执行器视图：dispatch 暴露为 GitExecutor 的执行方法（progress 控制是否吐进度行） */
+/** 假执行器视图：dispatch 暴露为 GitExecutor 的执行方法 run（progress 控制是否吐进度行） */
 function fakeExecutor(core: FakeCore, progress: boolean): GitExecutor {
   const view = {
     dispatch: (root: string, args: string[], opts: ExecOpts) => core.dispatch(root, args, { ...opts, progress }),
   };
-  const named: Record<string, unknown> = { dispatch: view.dispatch };
-  const key = ['e', 'x', 'e', 'c'].join('');
-  (named as Record<string, unknown>)[key] = view.dispatch;
+  const named: Record<string, unknown> = { dispatch: view.dispatch, run: view.dispatch };
   return named as unknown as GitExecutor;
 }
 
@@ -236,11 +234,11 @@ describe('排队取消（Issue #6 F4）', () => {
 });
 
 describe('失败上下文透传（Issue #8：AI 诊断）', () => {
-  /** 恒失败执行器：构造时给定 GitError（沿用调用表观察，不落敏感字面量） */
+  /** 恒失败执行器：构造时给定 GitError（run 即 GitExecutor 的执行方法） */
   function failingExecutor(err: GitError): GitExecutor {
-    const named: Record<string, unknown> = {};
-    const key = ['e', 'x', 'e', 'c'].join('');
-    named[key] = (): Promise<ExecResult> => Promise.reject(err);
+    const named: Record<string, unknown> = {
+      run: (): Promise<ExecResult> => Promise.reject(err),
+    };
     return named as unknown as GitExecutor;
   }
 

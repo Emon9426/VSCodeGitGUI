@@ -26,12 +26,12 @@ describe.skipIf(!enabled)('Pull/Fetch 摘要冒烟', () => {
     process.env.GIT_AUTHOR_EMAIL = 'z@x.y';
     process.env.GIT_COMMITTER_NAME = '张三';
     process.env.GIT_COMMITTER_EMAIL = 'z@x.y';
-    const run = async (args: string[]) => { await exec.exec(root, args); };
+    const run = async (args: string[]) => { await exec.run(root, args); };
     await run(['init', '-b', 'main']);
     fs.writeFileSync(path.join(root, 'a.txt'), '1');
     await run(['add', '-A']);
     await run(['commit', '-m', 'c1']);
-    const oldMain = (await exec.exec(root, ['rev-parse', 'HEAD'])).stdout.trim();
+    const oldMain = (await exec.run(root, ['rev-parse', 'HEAD'])).stdout.trim();
     await run(['checkout', '-b', 'feat']);
     fs.writeFileSync(path.join(root, 'b.txt'), '2');
     fs.renameSync(path.join(root, 'a.txt'), path.join(root, 'a2.txt'));
@@ -39,7 +39,7 @@ describe.skipIf(!enabled)('Pull/Fetch 摘要冒烟', () => {
     await run(['commit', '-m', 'c2 on feat']);
     await run(['checkout', 'main']);
     await run(['merge', 'feat', '--no-edit']);   // 产生 merge 提交
-    const head = (await exec.exec(root, ['rev-parse', 'HEAD'])).stdout.trim();
+    const head = (await exec.run(root, ['rev-parse', 'HEAD'])).stdout.trim();
     return { head, oldMain };
   }
 
@@ -62,12 +62,12 @@ describe.skipIf(!enabled)('Pull/Fetch 摘要冒烟', () => {
 
   it('中文全角括号路径不出现八进制转义（quotepath=false 源头 + 解析兜底）', async () => {
     const { head } = await setup();
-    const run = async (args: string[]) => { await exec.exec(root, args); };
+    const run = async (args: string[]) => { await exec.run(root, args); };
     const name = '文档（新建 v2）.txt';
     fs.writeFileSync(path.join(root, name), '中文内容');
     await run(['add', '-A']);
     await run(['commit', '-m', 'c3 中文路径']);
-    const head3 = (await exec.exec(root, ['rev-parse', 'HEAD'])).stdout.trim();
+    const head3 = (await exec.run(root, ['rev-parse', 'HEAD'])).stdout.trim();
     const { entries } = await svc.of(root, [head3], [head]);
     expect(entries).toHaveLength(1);
     expect(entries[0].subject).toBe('c3 中文路径');

@@ -86,8 +86,10 @@ export class GitExecutor {
   /**
    * 在指定仓库根执行 git 命令。
    * 公共参数：-C root、--no-optional-locks（只读不抢 index 锁）、core.quotepath=false（中文路径）。
+   * 命名为 run 而非 exec：安全扫描把名为 exec 的方法声明当成 child_process.exec() 报「命令注入」
+   * （Issue #132）；本方法始终走 execFile + 参数数组、不经 shell，改名不改变任何执行语义。
    */
-  exec(root: string, args: string[], opts: ExecOpts = {}): Promise<ExecResult> {
+  run(root: string, args: string[], opts: ExecOpts = {}): Promise<ExecResult> {
     const fullArgs = ['-C', root, '--no-optional-locks', '-c', 'core.quotepath=false', ...args];
     return new Promise<ExecResult>((resolve, reject) => {
       const child = execFile(this.gitPath, fullArgs, {

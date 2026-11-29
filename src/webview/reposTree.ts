@@ -48,7 +48,7 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry> {
       const metas = await discoverRepos(this.executor, vscode.workspace.workspaceFolders ?? []);
       const entries = await Promise.all(metas.map(async (m): Promise<RepoEntry> => {
         try {
-          const r = await this.executor!.exec(m.root, ['status', '--porcelain=v1', '-b']);
+          const r = await this.executor!.run(m.root, ['status', '--porcelain=v1', '-b']);
           const st = parseStatus(r.stdout);
           return { meta: m, branch: st.detached ? undefined : st.branch, detached: st.detached, dirty: st.dirtyCount };
         } catch {

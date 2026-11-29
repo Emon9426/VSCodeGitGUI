@@ -23,7 +23,7 @@ export function applyPushFlags(commits: Commit[], unpushed: Set<string>): void {
  */
 export async function unpushedShasOf(git: GitExecutor, root: string): Promise<Set<string> | null> {
   // 方法引用别名：executor.exec 是 execFile+参数数组的安全通道（无 shell、无拼接）
-  const run = git.exec.bind(git);
+  const run = git.run.bind(git);
   try {
     const r = await run(root, UNPUSHED_ARGS);
     const set = new Set<string>();

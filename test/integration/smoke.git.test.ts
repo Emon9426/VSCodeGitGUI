@@ -53,7 +53,7 @@ describe.skipIf(!enabled)('git 冒烟', () => {
     g('tag', 'light-weight');
 
     // refs
-    const refOut = (await exec.exec(root, ['for-each-ref', `--format=${EACH_REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'])).stdout;
+    const refOut = (await exec.run(root, ['for-each-ref', `--format=${EACH_REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'])).stdout;
     const refs = parseForEachRef(refOut);
     expect(refs.some(r => r.short === 'main')).toBe(true);
     expect(refs.some(r => r.short === 'feature')).toBe(true);
@@ -61,7 +61,7 @@ describe.skipIf(!enabled)('git 冒烟', () => {
     expect(annotated.sha).toMatch(/^[0-9a-f]{40}$/);
 
     // log
-    const logOut = (await exec.exec(root, ['log', '--topo-order', '--date=iso-strict', `--pretty=format:${LOG_FORMAT}`, '-n', '10', '--all'])).stdout;
+    const logOut = (await exec.run(root, ['log', '--topo-order', '--date=iso-strict', `--pretty=format:${LOG_FORMAT}`, '-n', '10', '--all'])).stdout;
     const commits = parseLog(logOut, {
       localBranches: new Set(['main', 'feature']),
       remoteBranches: new Set(),
@@ -102,7 +102,7 @@ describe.skipIf(!enabled)('git 冒烟', () => {
     expect(metas[0].root.includes('/')).toBe(false);
 
     // 状态
-    const st = parseStatus((await exec.exec(root, ['status', '--porcelain=v1', '-b'])).stdout);
+    const st = parseStatus((await exec.run(root, ['status', '--porcelain=v1', '-b'])).stdout);
     expect(st.branch).toBe('main');
     expect(st.dirtyCount).toBe(0);
   });

@@ -221,11 +221,11 @@ export class OpRunner {
    *  merge/checkout 持锁可达数秒，退避 1600ms 覆盖常规持锁（命令序列粒度：前序命令不重跑），仍失败原样抛出 */
   private async execWithLockRetry(root: string, args: string[], opts: ExecOpts): Promise<ExecResult> {
     try {
-      return await this.exec.exec(root, args, opts);
+      return await this.exec.run(root, args, opts);
     } catch (e) {
       if (e instanceof GitError && e.code === 'E_GIT_EXIT' && (e.stderrTail ?? '').includes('index.lock')) {
         await new Promise(r => setTimeout(r, 1600));
-        return await this.exec.exec(root, args, opts);
+        return await this.exec.run(root, args, opts);
       }
       throw e;
     }

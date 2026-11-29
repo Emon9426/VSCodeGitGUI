@@ -30,7 +30,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
 
   it('网络道挂起时本地道不受阻塞（根因：本地 op 永不排在网络 op 后面）', async () => {
     const exec = new GitExecutor('git');
-    const spy = vi.spyOn(exec, 'exec').mockImplementation((_root, args) =>
+    const spy = vi.spyOn(exec, 'run').mockImplementation((_root, args) =>
       (args ?? []).includes('fetch') ? new Promise<ExecResult>(() => undefined) : Promise.resolve(ok()));
     const runner = new OpRunner(exec);
     const pFetch = runner.run(ROOT, { kind: 'fetch', all: true }, 1, () => undefined, () => 'F');
@@ -54,7 +54,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
     const exec = new GitExecutor('git');
     let releaseFirst: (r: ExecResult) => void = () => undefined;
     let n = 0;
-    vi.spyOn(exec, 'exec').mockImplementation(() => {
+    vi.spyOn(exec, 'run').mockImplementation(() => {
       n++;
       return n === 1 ? new Promise<ExecResult>(r => { releaseFirst = r; }) : Promise.resolve(ok());
     });
@@ -78,7 +78,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
   it('index.lock 撞锁：单命令退避 1600ms（#33 C1）重试一次成功，op 成功', async () => {
     const exec = new GitExecutor('git');
     let n = 0;
-    const spy = vi.spyOn(exec, 'exec').mockImplementation(() => {
+    const spy = vi.spyOn(exec, 'run').mockImplementation(() => {
       n++;
       return n === 1 ? Promise.reject(lockError()) : Promise.resolve(ok());
     });
@@ -93,7 +93,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
   it('index.lock 重试耗尽仍失败 → op 失败且只试两次；非撞锁错误不重试', async () => {
     const exec = new GitExecutor('git');
     const always = vi.fn(() => Promise.reject(lockError()));
-    vi.spyOn(exec, 'exec').mockImplementation(always as unknown as () => Promise<ExecResult>);
+    vi.spyOn(exec, 'run').mockImplementation(always as unknown as () => Promise<ExecResult>);
     const runner = new OpRunner(exec);
     const out = await settle(runner.run(ROOT, { kind: 'stage', paths: ['a'] }, 1, () => undefined, () => 'S'));
     expect(out.ok).toBe(false);
@@ -101,7 +101,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
 
     const exec2 = new GitExecutor('git');
     const other = vi.fn(() => Promise.reject(new GitError('E_GIT_EXIT', 'boom', 128, 'git add', 'some other error')));
-    vi.spyOn(exec2, 'exec').mockImplementation(other as unknown as () => Promise<ExecResult>);
+    vi.spyOn(exec2, 'run').mockImplementation(other as unknown as () => Promise<ExecResult>);
     const runner2 = new OpRunner(exec2);
     const out2 = await settle(runner2.run(ROOT, { kind: 'stage', paths: ['a'] }, 1, () => undefined, () => 'S'));
     expect(out2.ok).toBe(false);
@@ -112,7 +112,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
     const exec = new GitExecutor('git');
     const calls: string[][] = [];
     let n = 0;
-    vi.spyOn(exec, 'exec').mockImplementation((_r, args) => {
+    vi.spyOn(exec, 'run').mockImplementation((_r, args) => {
       n++;
       calls.push(args ?? []);
       return n === 2 ? Promise.reject(lockError()) : Promise.resolve(ok());
@@ -127,7 +127,7 @@ describe('OpRunner 双队列（Issue #7）', () => {
 
   it('网络 op 排队位次同样可见（fetch 挂起时 pull 排第 1）', async () => {
     const exec = new GitExecutor('git');
-    vi.spyOn(exec, 'exec').mockImplementation(() => new Promise<ExecResult>(() => undefined));
+    vi.spyOn(exec, 'run').mockImplementation(() => new Promise<ExecResult>(() => undefined));
     const runner = new OpRunner(exec);
     const positions: number[] = [];
     const p1 = runner.run(ROOT, { kind: 'fetch', all: true }, 1, () => undefined, () => 'F', p => positions.push(p));

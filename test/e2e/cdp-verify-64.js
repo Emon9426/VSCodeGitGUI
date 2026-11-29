@@ -116,15 +116,15 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
     if (!row) return false; row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true;
   })()`);
   check('A3a 侧栏找到 feature 分支行', await dblBranch('feature'));
-  // 等 checkout 完成（repoState 推送 + 文件页自动重拉）
-  const sortedList = (s) => s.split(',').sort().join(',');
+  // 等 checkout 完成（repoState 推送 + 文件页自动重拉）；列表顺序不定，按集合比较
+  const sameItems = (a, b) => a.length === b.length && a.every(x => b.includes(x));
   let featOk = false, featDetail = '';
   for (let i = 0; i < 30 && !featOk; i++) {
     await sleep(700);
     items = await listItems();
     const cur2 = await crumbCur();
     featDetail = items.join(',') + ' @' + cur2;
-    featOk = sortedList(items.join(',')) === sortedList('lib,src,README.md,feature.txt') && cur2 === '(root)';
+    featOk = sameItems(items, ['lib', 'src', 'README.md', 'feature.txt']) && cur2 === '(root)';
   }
   check('A3b 切 feature 后文件列表自动跟随（docs 缺失回退根）', featOk, featDetail);
   const errToast = await E(`!!document.querySelector('.gg-toast.warn, .gg-toast.error')`).catch(() => false);
