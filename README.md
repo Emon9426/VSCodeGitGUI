@@ -93,7 +93,7 @@ npm run package     # 产出 gitboard-x.y.z.vsix
 
 1. 打开任意包含 Git 仓库的文件夹/工作区；
 2. 点击**左侧活动栏的 GitBoard 图标**（或 `Ctrl+Alt+G`，或命令面板执行 `GitBoard: 打开提交图`）——主界面直接打开；
-3. 单击提交行查看详情，双击变更文件打开差异编辑器，右键探索各项操作；
+3. 单击提交行查看详情，双击变更文件打开（新增文件直接打开文件本体，修改 / 删除等打开差异编辑器），右键探索各项操作；
 4. 提交代码：点击工具栏 **「▣ 工作副本」**（或 `Ctrl+Alt+C`）→ 勾选要暂存的文件 → 撰写或点 ✨ 由 Copilot 生成提交信息 → `Ctrl+Enter` 提交。
 
 ### 功能使用详解
@@ -113,6 +113,7 @@ npm run package     # 产出 gitboard-x.y.z.vsix
 
 - **GitHub 风走线（v0.14.6 默认）**：2px 细线、GitHub 低饱和配色（深浅主题各一套）、换轨为两端四分之一圆弧 + 中段短水平、汇入为圆弧拐入；普通节点实心小圆点，合并节点空心环，HEAD 节点背景色粗边强调。偏好旧观感可在设置切换 `gitboard.graphStyle`：`curved`（短半径圆角 S 曲线，合并外环 + HEAD 红环）或 `angular`（直角折线）；
 - 徽标颜色：绿色=本地分支、紫色=远程分支、黄色=标签、`HEAD → main` 表示当前分支；
+- **未推送范围（v0.40.0）**：尚未推送的提交以淡橙底色连成一片，其中最旧一条的行底虚线即与远端的推送分界，并标注「↑ 以上未推送」——一眼看出从哪个提交起往上还没推；推送后标记自动消失；
 - 列表滚动到底部自动加载下一页（默认每页 500 条，自动加载上限 20000 条，超出后点“继续加载更多”）；
 - `↑` / `↓` 键盘上下移动选中；仓库发生变更（提交/切换分支/fetch）自动防抖刷新；
 - **图形范围过滤（v0.21.0）**：工具栏「**全部 / 本地 / 当前**」分段控件切换提交图绘制范围——默认「本地」= 本地分支及其上游的提交（远端领先状态照常入图），多分支仓库不再被仅存于远端的分支与标签淹没；`gitboard.graphBranchScope` 可改默认值；
@@ -123,7 +124,7 @@ npm run package     # 产出 gitboard-x.y.z.vsix
 
 - **单击提交行**：底部面板显示完整 SHA（点击复制）、作者/提交者与邮箱、作者时间/提交时间（`YYYY-MM-DD HH:mm:ss`，可改为相对时间）、完整提交注释（标题+正文）；
 - **单击变更文件**：右侧立即显示内联 diff。默认**紧凑模式**只显示增删行、以 `⋯ 行号 ⋯` 折叠无差异段落；点“含上下文”切换为带 3 行上下文的完整视图；
-- **双击文件**（或点“差异编辑器”按钮）：打开 VS Code 内置差异编辑器（父提交版本 ↔ 该提交版本，语法高亮）；diff 工具栏「📂 在 VS Code 中打开」直接打开工作区当前文件；
+- **双击文件**：新增文件直接打开文件本体（工作区已无此文件时回退为该提交版本的只读快照）；修改 / 重命名 / 删除文件打开 VS Code 内置差异编辑器（父提交版本 ↔ 该提交版本，语法高亮）。点“差异编辑器”按钮则始终打开差异编辑器；diff 工具栏「📂 在 VS Code 中打开」直接打开工作区当前文件；
 - **多选批量打开**：文件列表 Ctrl/⌘ 单击累积、Shift 单击范围选择，点文件头 ↗ 按钮（或右键“打开选中的 N 个文件”）一次打开；工作区已不存在的文件自动跳过并提示；
 - 合并提交按第一父提交口径显示差异（与 SourceTree 默认一致）。
 
@@ -425,7 +426,7 @@ npm install && npm run package
 
 1. Open a folder/workspace containing Git repositories;
 2. Click the **GitBoard icon in the Activity Bar** (or press `Ctrl+Alt+G`, or run `GitBoard: Open Commit Graph`);
-3. Click a commit row for details, double-click a file to open the diff editor, right-click everywhere for more actions;
+3. Click a commit row for details, double-click a file to open it (added files open directly as a file; modified / deleted files open in the diff editor), right-click everywhere for more actions;
 4. To commit: switch to the **“▣ Working Copy”** tab (or `Ctrl+Alt+C`) → check the files to stage → write the message or click ✨ to generate it with Copilot → `Ctrl+Enter` to commit.
 
 ### Using the Features
@@ -434,9 +435,9 @@ npm install && npm run package
 
 ![Pure view](res/screenshots/pure-view.png)
 
-**2. Browsing** — **GitHub style (default since v0.14.6)**: 2px thin lines, a low-saturation palette (separate sets for light/dark themes), quarter-arc lane changes with a short horizontal middle, arc-style merge elbows; solid dots for commits, hollow rings for merges, HEAD emphasized with a thick background-colored border. Prefer the old look? Set `gitboard.graphStyle` to `curved` (short-radius S curves, merge outer rings, HEAD red ring) or `angular` (right angles). Chips: green = local branch, purple = remote, yellow = tag, `HEAD → main` = current branch. Scrolling near the bottom auto-loads the next page (500/page by default; auto-load caps at 20,000). `↑`/`↓` move the selection. A progress bar under the toolbar tracks network operations with git detail, elapsed time and a cancel button. A **scope segmented control (All / Local / Current)** narrows what the graph draws (v0.21.0) — the default "Local" shows local branches plus their upstreams, so multi-branch repos aren't drowned in remote-only branch and tag tips (`gitboard.graphBranchScope` changes the default). Narrow viewports degrade gracefully — the toolbar wraps and columns shrink without overlap.
+**2. Browsing** — **GitHub style (default since v0.14.6)**: 2px thin lines, a low-saturation palette (separate sets for light/dark themes), quarter-arc lane changes with a short horizontal middle, arc-style merge elbows; solid dots for commits, hollow rings for merges, HEAD emphasized with a thick background-colored border. Prefer the old look? Set `gitboard.graphStyle` to `curved` (short-radius S curves, merge outer rings, HEAD red ring) or `angular` (right angles). Chips: green = local branch, purple = remote, yellow = tag, `HEAD → main` = current branch. **Unpushed range (v0.40.0):** commits not yet pushed are shaded light orange as one block; the oldest of them carries a dashed line and an `↑ Unpushed above` caption — the boundary with the remote — and the marks disappear once pushed. Scrolling near the bottom auto-loads the next page (500/page by default; auto-load caps at 20,000). `↑`/`↓` move the selection. A progress bar under the toolbar tracks network operations with git detail, elapsed time and a cancel button. A **scope segmented control (All / Local / Current)** narrows what the graph draws (v0.21.0) — the default "Local" shows local branches plus their upstreams, so multi-branch repos aren't drowned in remote-only branch and tag tips (`gitboard.graphBranchScope` changes the default). Narrow viewports degrade gracefully — the toolbar wraps and columns shrink without overlap.
 
-**3. Details & diffs** — click a row for the full SHA (click to copy), author/committer, dates and the complete message. Click a file to preview its diff inline — compact mode highlights only added/removed lines and folds unchanged runs into `⋯` rows; switch to "with context" for full context. Double-click a file (or use the header button) to open VS Code's built-in diff editor. Ctrl/⌘-click toggles files into a selection, Shift-click selects a range; the ↗ button opens all selected files at once (missing files are skipped with a notice). Merges are diffed against their first parent.
+**3. Details & diffs** — click a row for the full SHA (click to copy), author/committer, dates and the complete message. Click a file to preview its diff inline — compact mode highlights only added/removed lines and folds unchanged runs into `⋯` rows; switch to "with context" for full context. Double-click a file: **added files open directly as a regular editor** (falling back to a read-only snapshot of that revision when the file no longer exists in the working tree), while **modified / renamed / deleted files open VS Code's built-in diff editor** (the header button always opens the diff editor). Ctrl/⌘-click toggles files into a selection, Shift-click selects a range; the ↗ button opens all selected files at once (missing files are skipped with a notice). Merges are diffed against their first parent.
 
 **4. Operations**
 

@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>detail-dblclick-e2e</title>
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+</style>
+<!-- mock VS Code API：必须先于 webview.js 定义；__mock=自动应答的 RPC，__fail=模拟宿主报错 -->
+<script>
+  window.__sent = [];
+  window.__mock = {};
+  window.__fail = {};
+  window.__send = (msg) => window.postMessage(msg, '*');
+  window.acquireVsCodeApi = () => ({
+    postMessage: (m) => {
+      window.__sent.push(m);
+      if (m.id === undefined || !m.cmd) return;
+      if (window.__fail[m.cmd]) { window.__send({ t: 'res', id: m.id, ok: false, error: window.__fail[m.cmd] }); return; }
+      if (window.__mock[m.cmd] !== undefined) {
+        const data = typeof window.__mock[m.cmd] === 'function' ? window.__mock[m.cmd](m.args ?? {}) : window.__mock[m.cmd];
+        window.__send({ t: 'res', id: m.id, ok: true, data });
+      }
+    },
+    getState: () => undefined,
+    setState: () => undefined,
+  });
+</script>
+<link rel="stylesheet" href="../../out/webview.css">
+</head>
+<body>
+<div id="app" class="root"></div>
+<script src="../../out/webview.js"></script>
+<script>
+/**
+ * Issue #124 提交详情双击去向 harness（v0.40）：
+ *  A/C 新增 → ui:openFile（不发 ui:openDiffEditor）
+ *  M/T/R/D → ui:openDiffEditor（行为不变）
+ *  A 且工作区无此文件（宿主 ui:openFile 报错）→ 回退 ui:openFileAt（sha=该提交，path=该文件），无错误通知
+ *  G 二进制 A 且工作区无此文件 → 回退 ui:openDiffEditor（二进制没有可读的文本快照）
+ *  H ui:openFile 请求超时 → 不回退（超时不是「文件不存在」，回退会与迟到的文件本体双开）
+ *  单击 → 仍发 diff（内联 diff），不触发任何打开；右键菜单三项保留
+ */
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const errs = [];
+  const assert = (name, cond, dbg) => { if (!cond) errs.push(name + (dbg !== undefined ? ` [${dbg}]` : '')); };
+  const OPEN_CMDS = ['ui:openFile', 'ui:openFileAt', 'ui:openDiffEditor'];
+  const opens = () => window.__sent.filter(m => m && OPEN_CMDS.includes(m.cmd)).map(m => m.cmd + ':' + (m.args?.path ?? ''));
+  const clears = () => { window.__sent.length = 0; };
+
+  for (let i = 0; i < 100 && !window.__sent.some(m => m && m.t === 'bootstrap'); i++) await sleep(50);
+  if (!window.__sent.some(m => m && m.t === 'bootstrap')) { finish('FAIL: no bootstrap'); return; }
+
+  const HEAD = 'b' + '0'.repeat(39);
+  const PREV = 'c' + '0'.repeat(39);
+  const commit = (sha, subject, parents, isHead) => ({
+    sha, shortSha: sha.slice(0, 7), parents,
+    author: { name: 'Emon', email: 'emon@test', date: '2026-11-28T21:00:00+08:00' },
+    committer: { name: 'Emon', email: 'emon@test', date: '2026-11-28T21:00:00+08:00' },
+    subject, body: '', refs: isHead ? [{ name: 'main', kind: 'head', isHead: true }] : [], pushed: false,
+  });
+  const commits = [commit(HEAD, 'feat: add files', [PREV], true), commit(PREV, 'base', [], false)];
+  // 提交包含全部六种状态 + 一个工作区已不存在的 A 文件
+  const FILES = [
+    { path: 'new.txt', status: 'A', additions: 12, deletions: 0 },
+    { path: 'src/mod.txt', status: 'M', additions: 3, deletions: 1 },
+    { path: 'del.txt', status: 'D', additions: 0, deletions: 7 },
+    { path: 'renamed.txt', oldPath: 'old.txt', status: 'R', additions: 1, deletions: 1 },
+    { path: 'type.txt', status: 'T' },
+    { path: 'copy.txt', status: 'C', additions: 9, deletions: 0 },
+    { path: 'gone-later.txt', status: 'A', additions: 5, deletions: 0 },
+    { path: 'gone-binary.bin', status: 'A' },   // 二进制新增（numstat 无 ± 数字）
+  ];
+  window.__mock['commitDetail'] = () => ({ ...commits[0], files: FILES, filesTruncated: false });
+  window.__mock['diff'] = () => ({ kind: 'empty' });
+  window.__mock['ui:openFile'] = () => null;
+  window.__mock['ui:openFileAt'] = () => null;
+  window.__mock['ui:openDiffEditor'] = () => null;
+
+  window.__send({
+    t: 'ready',
+    config: {
+      language: 'zh-CN', dateFormat: 'datetime', rowHeightPx: 24, graphStyle: 'github',
+      graphColumnWidth: 180, maxTagChips: 2, showRemoteChips: true, detailPanelPosition: 'bottom',
+      commitPageSize: 500, maxAutoLoad: 20000, fetchPrune: true,
+      defaultPullStrategy: 'merge', logOrder: 'topo', aiEnabled: false, aiLanguage: 'auto',
+      aiLearnFromHistory: false, aiUseWorkspaceInstructions: false, commitClearMessage: true,
+      commitPushAfter: false, startView: 'graph',
+    },
+    repos: [{ id: 'r1', name: 'demo', root: 'D:/demo' }],
+    language: 'zh-CN', selectedSha: undefined, version: 'e2e',
+  });
+  await twoFrames();
+  window.__send({
+    t: 'repoState',
+    state: {
+      repoId: 'r1',
+      head: { sha: HEAD, branch: 'main', detached: false },
+      branches: [{ name: 'main', fullName: 'refs/heads/main', sha: HEAD, isHead: true }],
+      remotes: [], tags: [], status: { dirtyCount: 0 },
+      filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
+      commits, commitsLoaded: commits.length, hasMore: false, stateVersion: 1,
+    },
+  });
+  await twoFrames(); await sleep(150);
+
+  // 选中 HEAD 提交 → 详情面板渲染文件行（commitDetail / diff 由 __mock 即时应答）
+  const row = [...document.querySelectorAll('.gg-row')].find(r => r.style.display !== 'none' && (r.querySelector('.gg-subject')?.textContent || '').includes('add files'));
+  if (!row) { finish('FAIL: no row'); return; }
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await twoFrames(); await sleep(200);
+  const fileRow = (p) => [...document.querySelectorAll('.gg-dfiles .gg-file')].find(r => r._path === p) || null;
+  const need = FILES.map(f => f.path);
+  assert('Z0 八个文件行均渲染', need.every(p => !!fileRow(p)), need.filter(p => !fileRow(p)).join(','));
+  const dbl = (p) => { const r = fileRow(p); if (r) r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return !!r; };
+  const last = (cmd) => [...window.__sent].reverse().find(m => m && m.cmd === cmd) || null;
+
+  // ---------------- A / C：新增 → 打开文件本体 ----------------
+  clears();
+  dbl('new.txt');
+  await twoFrames();
+  assert('A1 双击 new.txt(A) → ui:openFile', opens().join(',') === 'ui:openFile:new.txt', opens().join(','));
+  assert('A1 openFile 不带 sha（工作区文件本体）', last('ui:openFile') && last('ui:openFile').args.sha === undefined);
+  assert('A1 无错误通知', !document.querySelector('.gg-notif.error'));
+  clears();
+  dbl('copy.txt');
+  await twoFrames();
+  assert('C1 双击 copy.txt(C) → ui:openFile', opens().join(',') === 'ui:openFile:copy.txt', opens().join(','));
+
+  // ---------------- M / T / R / D：差异编辑器（行为不变） ----------------
+  for (const [p, name] of [['src/mod.txt', 'M'], ['type.txt', 'T'], ['renamed.txt', 'R'], ['del.txt', 'D']]) {
+    clears();
+    dbl(p);
+    await twoFrames();
+    const o = opens();
+    assert(`${name}1 双击 ${p}(${name}) → 仅 ui:openDiffEditor`, o.length === 1 && o[0] === 'ui:openDiffEditor:' + p, o.join(','));
+    const m = last('ui:openDiffEditor');
+    assert(`${name}2 openDiffEditor 带 sha=HEAD 与 path`, !!m && m.args.sha === HEAD && m.args.path === p, m ? JSON.stringify(m.args) : 'none');
+  }
+
+  // ---------------- A 且工作区无此文件：openFile 报错 → 回退该提交版本快照 ----------------
+  window.__fail['ui:openFile'] = 'fileNotFound: gone-later.txt';
+  clears();
+  dbl('gone-later.txt');
+  await twoFrames(); await sleep(100);
+  const fb = opens();
+  assert('F1 双击 gone-later.txt(A, 工作区已无) → ui:openFile 后回退 ui:openFileAt', fb.join(',') === 'ui:openFile:gone-later.txt,ui:openFileAt:gone-later.txt', fb.join(','));
+  const fa = last('ui:openFileAt');
+  assert('F2 openFileAt 带 sha=HEAD 与 path', !!fa && fa.args.sha === HEAD && fa.args.path === 'gone-later.txt', fa ? JSON.stringify(fa.args) : 'none');
+  assert('F3 不发差异编辑器', !window.__sent.some(m => m && m.cmd === 'ui:openDiffEditor'));
+  assert('F4 无错误通知', !document.querySelector('.gg-notif.error'));
+  delete window.__fail['ui:openFile'];
+
+  // ---------------- G：二进制 A 且工作区无此文件 → 回退差异编辑器（二进制没有可读的文本快照） ----------------
+  window.__fail['ui:openFile'] = 'fileNotFound: gone-binary.bin';
+  clears();
+  dbl('gone-binary.bin');
+  await twoFrames(); await sleep(100);
+  const gb = opens();
+  assert('G1 双击 gone-binary.bin(A, 二进制, 工作区已无) → ui:openFile 后回退 ui:openDiffEditor（不走快照）',
+    gb.join(',') === 'ui:openFile:gone-binary.bin,ui:openDiffEditor:gone-binary.bin', gb.join(','));
+  const gd = last('ui:openDiffEditor');
+  assert('G2 openDiffEditor 带 sha=HEAD / path / worktree=false', !!gd && gd.args.sha === HEAD && gd.args.path === 'gone-binary.bin' && gd.args.worktree === false, gd ? JSON.stringify(gd.args) : 'none');
+  assert('G3 不发 ui:openFileAt', !window.__sent.some(m => m && m.cmd === 'ui:openFileAt'));
+
+  // ---------------- H：ui:openFile 请求超时不是「文件不存在」→ 不回退（防双开） ----------------
+  window.__fail['ui:openFile'] = 'request timeout: ui:openFile';
+  clears();
+  dbl('copy.txt');
+  await twoFrames(); await sleep(100);
+  const to = opens();
+  assert('H1 超时不回退：只发了 ui:openFile', to.join(',') === 'ui:openFile:copy.txt', to.join(','));
+  assert('H2 超时错误以通知呈现', !!document.querySelector('.gg-notif.error'));
+  delete window.__fail['ui:openFile'];
+
+  // ---------------- 单击：内联 diff 照常，不触发打开 ----------------
+  clears();
+  fileRow('src/mod.txt').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await twoFrames(); await sleep(100);
+  assert('S1 单击 → 发 diff（内联）', !!last('diff') && last('diff').args.path === 'src/mod.txt');
+  assert('S2 单击不触发任何打开/差异编辑器 RPC', opens().length === 0, opens().join(','));
+
+  // ---------------- 右键菜单三项保留 ----------------
+  fileRow('new.txt').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+  await twoFrames(); await sleep(50);
+  const items = [...document.querySelectorAll('.gg-menu-item')].map(x => (x.textContent || '').trim());
+  assert('R1 右键菜单含 差异编辑器 / 打开文件 / 查看此版本', /差异编辑器/.test(items.join()) && /打开工作区文件/.test(items.join()) && /查看此版本/.test(items.join()), items.join(' / '));
+
+  finish(errs.length ? 'FAIL ' + errs.join(' | ') : 'PASS');
+
+  function finish(result) {
+    document.title = 'e2e:' + result;
+  }
+})();
+</script>
+</body>
+</html>

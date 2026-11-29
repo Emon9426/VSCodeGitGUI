@@ -41,6 +41,9 @@ export interface App {
   openDiffEditor(sha: string, path: string, worktree?: boolean): void;
   openFile(path: string): void;
   openFileAt(sha: string, path: string): void;
+  /** Issue #124：打开工作区文件本体；工作区已无此文件（历史提交中新增、后来被删/改名）时回退：
+   *  snapshot=该提交版本的只读快照（文本文件，缺省）；diff=差异编辑器（二进制文件没有文本快照） */
+  openFileOrAt(sha: string, path: string, fallback?: 'snapshot' | 'diff'): void;
   /** 批量在 VS Code 中打开工作区文件（详情面板多选；不存在文件由宿主跳过并回报） */
   openFiles(paths: string[]): void;
   revealInFM(path: string): void;

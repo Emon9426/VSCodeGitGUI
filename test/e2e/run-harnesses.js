@@ -22,7 +22,9 @@ const path = require('path');
     // Issue #92：「纯提交」并入范围分段器第 4 段（视图开关，正交生效）
     'harness-side-icons.html', 'harness-bp-icons.html', 'harness-scope-pure.html',
     // Issue #112：跨分支拉取 From 选择器（Pull 按钮/侧栏入口/预选/搜索/refspec rpc）
-    'harness-pullfrom.html'];
+    // Issue #123：提交图未推送范围样式（未推送区底色 / 推送边界行虚线+徽标 / 零散行逐行徽标 / 全已推送与未知无标记）
+    // Issue #124：提交详情双击去向（新增开文件本体 / 其余开差异编辑器 / 工作区缺文件回退只读快照 / 单击与右键不变）
+    'harness-pullfrom.html', 'harness-push-boundary.html', 'harness-detail-dblclick.html'];
   let fails = 0;
   for (const h of list) {
     try {

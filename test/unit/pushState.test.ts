@@ -1,11 +1,9 @@
 /**
- * v0.39 远端推送状态单测：
- * - applyPushFlags：命中未推送集合 → pushed=false（本地独有），其余 true
- * - pushChip：仅 pushed === false 生成徽标；true/undefined 不挂（已推送/未知无噪音）
+ * v0.39 远端推送状态单测：applyPushFlags——命中未推送集合 → pushed=false（本地独有），其余 true。
+ * （未推送徽标模型的用例自 v0.40 起迁至 pushMark.test.ts——范围样式区分边界行/逐行两种形态）
  */
 import { describe, expect, it } from 'vitest';
 import { applyPushFlags } from '../../src/git/pushState';
-import { pushChip } from '../../src/ui/app/chips';
 import type { Commit } from '../../src/common/models';
 
 const C = (sha: string, pushed?: boolean): Commit => ({ sha, pushed } as unknown as Commit);
@@ -30,16 +28,5 @@ describe('applyPushFlags', () => {
     const a = C('aaa', false);
     applyPushFlags([a], new Set());
     expect(a.pushed).toBe(true);
-  });
-});
-
-describe('pushChip 未推送徽标', () => {
-  it('pushed === false → 橙色徽标模型', () => {
-    expect(pushChip(C('aaa', false), '未推送', 'tip')).toEqual({ cls: 'gg-chip push', text: '未推送', title: 'tip' });
-  });
-
-  it('pushed === true / undefined → 不挂（已推送/未知无噪音）', () => {
-    expect(pushChip(C('aaa', true), '未推送', 'tip')).toBeNull();
-    expect(pushChip(C('aaa'), '未推送', 'tip')).toBeNull();
   });
 });

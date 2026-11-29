@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>push-boundary-e2e</title>
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+</style>
+<!-- mock VS Code API：必须先于 webview.js 定义（拼写 acquireVsCodeApi） -->
+<script>
+  window.__sent = [];
+  window.__send = (msg) => window.postMessage(msg, '*');
+  window.acquireVsCodeApi = () => ({
+    postMessage: (m) => { window.__sent.push(m); },
+    getState: () => undefined,
+    setState: () => undefined,
+  });
+</script>
+<link rel="stylesheet" href="../../out/webview.css">
+</head>
+<body>
+<div id="app" class="root"></div>
+<script src="../../out/webview.js"></script>
+<script>
+/**
+ * Issue #123 提交图未推送范围样式 harness（v0.40）：
+ *  A 顶部连续未推送区：区内行 .unpushed 底色；末行 .push-boundary（行底虚线 ::after + 「↑ 以上未推送」）；
+ *    区内其余行不挂逐行徽标；已推送行无任何标记
+ *  B 零散未推送行（首行已推送）：.unpushed 底色 + 逐行「未推送」徽标，无边界行
+ *  C 全部已推送 / D 状态未知：无底色、无边界、无徽标（先断言行已渲染，防空集恒真）
+ *  E 仅首行未推送 → 首行即边界行
+ *  F 整页未推送且有下一页 → commitsAppend 延长顶部连续区：边界下移到新末行，旧末行不残留虚线/徽标，
+ *    新追加的行不退回逐行徽标（代码评审发现的缓存过期回归）
+ *  说明：mock 环境无 --vscode-* 主题变量，color-mix 断言须先注入 --vscode-charts-orange 再验。
+ */
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const errs = [];
+  const assert = (name, cond, dbg) => { if (!cond) errs.push(name + (dbg !== undefined ? ` [${dbg}]` : '')); };
+
+  for (let i = 0; i < 100 && !window.__sent.some(m => m && m.t === 'bootstrap'); i++) await sleep(50);
+  if (!window.__sent.some(m => m && m.t === 'bootstrap')) { finish('FAIL: no bootstrap'); return; }
+
+  window.__send({
+    t: 'ready',
+    config: {
+      language: 'zh-CN', dateFormat: 'datetime', rowHeightPx: 24, graphStyle: 'github',
+      graphColumnWidth: 180, maxTagChips: 2, showRemoteChips: true, detailPanelPosition: 'bottom',
+      commitPageSize: 500, maxAutoLoad: 20000, fetchPrune: true,
+      defaultPullStrategy: 'merge', logOrder: 'topo', aiEnabled: false, aiLanguage: 'auto',
+      aiLearnFromHistory: false, aiUseWorkspaceInstructions: false, commitClearMessage: true,
+      commitPushAfter: false, startView: 'graph',
+    },
+    repos: [{ id: 'r1', name: 'demo', root: 'D:/demo' }],
+    language: 'zh-CN', selectedSha: undefined, version: 'e2e',
+  });
+  await twoFrames();
+
+  // 主题变量注入：mock 环境下 color-mix(in srgb, var(--vscode-charts-orange) 9%, transparent) 缺变量即失效为透明
+  document.documentElement.style.setProperty('--vscode-charts-orange', '#d18616');
+
+  let n = 0;
+  /** 造提交：[说明, pushed]；pushed 传 undefined = 状态未知 */
+  const mk = (subject, pushed) => {
+    const i = n++;
+    return {
+      sha: 'a' + String(i).padStart(3, '0') + 'f'.repeat(36),
+      shortSha: 'a' + String(i).padStart(3, '0'),
+      parents: i > 0 ? ['a' + String(i - 1).padStart(3, '0') + 'f'.repeat(36)] : [],
+      author: { name: 'Emon', email: 'emon@test', date: `2026-11-2${i % 10}T21:00:00+08:00` },
+      committer: { name: 'Emon', email: 'emon@test', date: `2026-11-2${i % 10}T21:00:00+08:00` },
+      subject, body: '', refs: [], pushed,
+    };
+  };
+  const sendState = async (specs, hasMore = false) => {
+    n = 0;
+    const commits = specs.map(([s, p]) => mk(s, p));
+    commits[0].refs = [{ name: 'main', kind: 'head', isHead: true }];
+    window.__send({
+      t: 'repoState',
+      state: {
+        repoId: 'r1',
+        head: { sha: commits[0].sha, branch: 'main', detached: false },
+        branches: [{ name: 'main', fullName: 'refs/heads/main', sha: commits[0].sha, isHead: true, upstream: 'origin/main' }],
+        remotes: [{ name: 'origin', branches: [{ name: 'origin/main', fullName: 'refs/remotes/origin/main', sha: 'x' }] }],
+        tags: [], status: { dirtyCount: 0 },
+        filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
+        commits, commitsLoaded: commits.length, hasMore, stateVersion: Math.random(),
+      },
+    });
+    await twoFrames(); await sleep(150);
+    // 可见行池（display:none 的池化隐藏行剔除；DOM 序 = 列表序）；按说明定位，缺失返回 null
+    const rows = [...document.querySelectorAll('.gg-row')].filter(r => r.style.display !== 'none');
+    const bySubject = (frag) => rows.find(r => (r.querySelector('.gg-subject')?.textContent || '').includes(frag)) || null;
+    return { rows, bySubject };
+  };
+  const cls = (row, c) => !!row && row.classList.contains(c);
+  const pushChipText = (row) => row?.querySelector('.gg-chip.push .gg-chip-text')?.textContent ?? null;
+  const after = (row, prop) => getComputedStyle(row, '::after')[prop];
+  /** 行底色透明度：兼容 rgba(r, g, b, a) 与 color-mix 的 color(srgb r g b / a) 两种序列化 */
+  const bgAlpha = (row) => {
+    const v = getComputedStyle(row).backgroundColor;
+    const slash = /\/\s*([\d.]+)\s*\)/.exec(v);
+    if (slash) return parseFloat(slash[1]);
+    const m = /rgba?\(([^)]+)\)/.exec(v);
+    return m ? parseFloat(m[1].split(',')[3] ?? '1') : NaN;
+  };
+
+  // ---------------- A：顶部连续未推送区 U2,U1 | c3,c2,c1 ----------------
+  {
+    const { bySubject } = await sendState([['U2 head local', false], ['U1 local', false], ['c3 tip pushed', true], ['c2 mid pushed', true], ['c1 base pushed', true]]);
+    const u2 = bySubject('U2 head local'), u1 = bySubject('U1 local'), c3 = bySubject('c3 tip'), c2 = bySubject('c2 mid'), c1 = bySubject('c1 base');
+    assert('A0 五行均在', !!u2 && !!u1 && !!c3 && !!c2 && !!c1);
+    assert('A1 U2/U1 行 .unpushed', cls(u2, 'unpushed') && cls(u1, 'unpushed'));
+    assert('A1 c3/c2/c1 行无 .unpushed', !cls(c3, 'unpushed') && !cls(c2, 'unpushed') && !cls(c1, 'unpushed'));
+    assert('A2 仅 U1（末行）为 .push-boundary', cls(u1, 'push-boundary') && !cls(u2, 'push-boundary') && !cls(c3, 'push-boundary'));
+    assert('A3 U1 徽标 = 「↑ 以上未推送」（boundary 类）',
+      u1?.querySelector('.gg-chip.push.boundary .gg-chip-text')?.textContent === '↑ 以上未推送', pushChipText(u1));
+    assert('A3 徽标 title = 说明', /分界/.test(u1?.querySelector('.gg-chip.push.boundary')?.title || ''));
+    assert('A4 U2 行不挂逐行徽标', pushChipText(u2) === null, String(pushChipText(u2)));
+    assert('A5 c 行无未推送徽标', pushChipText(c3) === null && pushChipText(c2) === null && pushChipText(c1) === null);
+    assert('A6 边界行 ::after 为 dashed 下边框，其余行无', after(u1, 'borderBottomStyle') === 'dashed' && after(u1, 'content') !== 'none'
+      && after(u2, 'content') === 'none' && after(c3, 'content') === 'none',
+      `${after(u1, 'borderBottomStyle')}/${after(u1, 'content')} u2=${after(u2, 'content')}`);
+    const aU2 = bgAlpha(u2), aU1 = bgAlpha(u1), aC3 = bgAlpha(c3);
+    assert('A7 U 行底色有淡橙、c 行透明', aU2 > 0 && aU1 > 0 && aC3 === 0, `u2=${aU2} u1=${aU1} c3=${aC3}`);
+    assert('A8 边界线不占行高（U1 行高 = c3 行高）', u1 && c3 && Math.abs(u1.getBoundingClientRect().height - c3.getBoundingClientRect().height) < 0.5);
+  }
+
+  // ---------------- B：零散未推送行 c3 | U1 | c2 ----------------
+  {
+    const { bySubject, rows } = await sendState([['c3 tip pushed', true], ['U1 local', false], ['c2 mid pushed', true]]);
+    const u1 = bySubject('U1 local'), c3 = bySubject('c3 tip'), c2 = bySubject('c2 mid');
+    assert('B1 U1 行 .unpushed', cls(u1, 'unpushed'));
+    assert('B2 无边界行', !rows.some(r => r.classList.contains('push-boundary')));
+    assert('B3 U1 逐行「未推送」徽标（非 boundary）', pushChipText(u1) === '未推送' && !!u1?.querySelector('.gg-chip.push') && !u1?.querySelector('.gg-chip.push.boundary'), String(pushChipText(u1)));
+    assert('B4 c 行无徽标', pushChipText(c3) === null && pushChipText(c2) === null);
+    assert('B5 U1 无 ::after 边界线', after(u1, 'content') === 'none');
+  }
+
+  // ---------------- C：全部已推送 ----------------
+  {
+    const { rows } = await sendState([['c3 tip pushed', true], ['c2 mid pushed', true]]);
+    assert('C0 两行均已渲染（防空集恒真）', rows.length === 2, 'rows=' + rows.length);
+    assert('C1 无 .unpushed / 无边界 / 无徽标', !rows.some(r => r.classList.contains('unpushed') || r.classList.contains('push-boundary') || r.querySelector('.gg-chip.push')));
+  }
+
+  // ---------------- D：状态未知（无远程跟踪分支） ----------------
+  {
+    const { rows } = await sendState([['k2 unknown', undefined], ['k1 unknown', undefined]]);
+    assert('D0 两行均已渲染（防空集恒真）', rows.length === 2, 'rows=' + rows.length);
+    assert('D1 无 .unpushed / 无边界 / 无徽标', !rows.some(r => r.classList.contains('unpushed') || r.classList.contains('push-boundary') || r.querySelector('.gg-chip.push')));
+  }
+
+  // ---------------- E：仅首行未推送 → 边界 0 ----------------
+  {
+    const { bySubject } = await sendState([['solo local', false], ['c2 mid pushed', true]]);
+    const s = bySubject('solo local'), c2 = bySubject('c2 mid');
+    assert('E1 首行 .unpushed.push-boundary + 「↑ 以上未推送」', cls(s, 'unpushed') && cls(s, 'push-boundary') && pushChipText(s) === '↑ 以上未推送');
+    assert('E2 c2 无标记', !cls(c2, 'unpushed') && pushChipText(c2) === null);
+  }
+
+  // ---------------- F：整页未推送且有下一页 → commitsAppend 延长顶部连续区 ----------------
+  {
+    // hasMore=true：三条未推送提交渲染后触底自动触发 loadMore（宿主锚点 pendingLoad = {offset:3, anchor:末行 sha}）
+    const { rows } = await sendState([['f1 local', false], ['f2 local', false], ['f3 local', false]], true);
+    assert('F0 追加前 3 行均在、末行为边界', rows.length === 3 && cls(rows[2], 'push-boundary') && pushChipText(rows[2]) === '↑ 以上未推送', 'rows=' + rows.length);
+    // 宿主追加一页未推送提交：offset 必须等于发起加载时的列表长度，锚点 sha 必须等于当时的列表尾。
+    // mk 的 sha 由计数器派生——重放同一序列（f1/f2/f3）才能取到与首屏相同的第三条 sha
+    n = 0;
+    mk('f1 local', false); mk('f2 local', false);
+    const third = mk('f3 local', false);
+    const tail = [mk('f4 local', false), mk('f5 local', false)];
+    assert('F0 锚点一致', third.sha === rows[2].dataset.sha, third.sha.slice(0, 6) + ' vs ' + String(rows[2].dataset.sha).slice(0, 6));
+    window.__send({ t: 'commitsAppend', repoId: 'r1', offset: 3, commits: tail, hasMore: false });
+    await twoFrames(); await sleep(200);
+    const all = [...document.querySelectorAll('.gg-row')].filter(r => r.style.display !== 'none');
+    assert('F1 追加后 5 行均在', all.length === 5, 'rows=' + all.length);
+    assert('F2 旧末行（第 3 行）不再残留边界：仍 .unpushed、无 .push-boundary、无徽标',
+      cls(all[2], 'unpushed') && !cls(all[2], 'push-boundary') && pushChipText(all[2]) === null,
+      all[2]?.className + ' chip=' + pushChipText(all[2]));
+    assert('F3 新末行（第 5 行）成为边界行', cls(all[4], 'push-boundary') && pushChipText(all[4]) === '↑ 以上未推送', all[4]?.className + ' chip=' + pushChipText(all[4]));
+    assert('F4 五行全为 .unpushed、仅新末行有边界、无逐行「未推送」徽标',
+      all.every(r => cls(r, 'unpushed')) && all.filter(r => cls(r, 'push-boundary')).length === 1 && !all.some(r => r.querySelector('.gg-chip.push:not(.boundary)')));
+  }
+
+  finish(errs.length ? 'FAIL ' + errs.join(' | ') : 'PASS');
+
+  function finish(result) {
+    document.title = 'e2e:' + result;
+  }
+})();
+</script>
+</body>
+</html>
