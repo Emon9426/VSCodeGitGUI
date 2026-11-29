@@ -16,6 +16,8 @@ GitBoard-*.html
 .playwright-mcp/**
 .zcode/**
 .qoder/**
+# GitHub Actions 工作流（#119 发布流水线）不属于插件包：不排除会随根目录打进 vsix（21→22 files）
+.github/**
 AGENTS.md
 docs/**
 scripts/**
