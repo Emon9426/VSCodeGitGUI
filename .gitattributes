@@ -1,0 +1,3 @@
+# shell 脚本必须保持 LF：工作区的 core.autocrlf=true 会把它检出成 CRLF，
+# Git Bash 能容忍，换到 WSL / 其它 bash 就会直接报错（无人值守流程的入口脚本是 scripts/issue-flow.sh）
+*.sh text eol=lf
