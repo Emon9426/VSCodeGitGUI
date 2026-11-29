@@ -9,6 +9,7 @@ import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { createT, resolveLang, type Lang, type Translate } from '../common/i18n';
 import type { Commit, FileEntry, LogFilter, MergeSessionAny, ProjectInfo, PullFileStatMap, PullSummaryHistoryItem, RepoMeta, RepoState, WorkState } from '../common/models';
+import { applyProjectOrder } from '../common/projects';
 import { RENAME_SEP } from '../common/models';
 import type { ColWidths, ConfigDto, ExtEvent, ExtResponse, FixStepDto, OpKind, WVRequest } from '../common/protocol';
 import { GitError, GitExecutor, isGitError } from '../git/executor';
@@ -63,7 +64,11 @@ function readConfig(): ConfigDto {
     rowHeightPx: rowHeight === 'compact' ? 20 : rowHeight === 'loose' ? 28 : 24,
     graphStyle: cfg.get('graphStyle', 'github'),
     graphColumnWidth: cfg.get('graphColumnWidth', 180),
-    graphBranchScope: cfg.get('graphBranchScope', 'local'),
+    // SourceTree 样式（范围 × 远程正交）：旧值 local 归一化为 all+不显示远程（升级零跳变）
+    graphBranchScope: cfg.get<string>('graphBranchScope', 'local') === 'current' ? 'current' : 'all',
+    graphShowRemote: cfg.get<string>('graphBranchScope', 'local') === 'local'
+      ? false
+      : cfg.get('graphShowRemote', true),
     branchGroupByPrefix: cfg.get('branchGroupByPrefix', true),
     maxTagChips: cfg.get('maxTagChips', 2),
     showRemoteChips: cfg.get('showRemoteChips', true),
@@ -104,14 +109,17 @@ export function builtinGitPath(): string | undefined {
 }
 
 /** 空筛选默认值（sanitize 兜底；per-repo 初始值走 defaultFilter() 取配置范围档） */
-const DEFAULT_FILTER: LogFilter = { ref: null, scopeMode: 'all', authors: [], since: '', until: '', noMerges: false };
+const DEFAULT_FILTER: LogFilter = { ref: null, scopeMode: 'all', includeRemote: true, authors: [], since: '', until: '', noMerges: false };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** git 分支名非法形态（check-ref-format 的常用子集：空白/控制符/元字符/../斜杠边界/@{） */
 const BAD_BRANCH_RE = /[\s\x00-\x1f~^:?*[\]\\]|\.\.|@\{|^-|\/$|\/\.\/|\/\/|^\//;
 
 function sanitizeLogFilter(src: any): LogFilter {
   const ref = typeof src?.ref === 'string' && src.ref ? src.ref : null;
-  const scopeMode = src?.scopeMode === 'local' || src?.scopeMode === 'current' || src?.scopeMode === 'all' ? src.scopeMode : undefined;
+  // 旧值 'local' 已废弃（SourceTree 改造）：降级为 all+includeRemote:false，语义最接近旧本地档
+  const legacyLocal = src?.scopeMode === 'local';
+  const scopeMode = src?.scopeMode === 'current' || src?.scopeMode === 'all' ? src.scopeMode : undefined;
+  const includeRemote = legacyLocal ? false : typeof src?.includeRemote === 'boolean' ? src.includeRemote : undefined;
   const raw: unknown[] = Array.isArray(src?.authors) ? src.authors : [];
   const authors = [...new Set(
     raw
@@ -121,7 +129,7 @@ function sanitizeLogFilter(src: any): LogFilter {
   const since = typeof src?.since === 'string' && DATE_RE.test(src.since) ? src.since : '';
   const until = typeof src?.until === 'string' && DATE_RE.test(src.until) ? src.until : '';
   const noMerges = !!src?.noMerges;
-  return { ref, scopeMode, authors, since, until, noMerges };
+  return { ref, scopeMode, includeRemote, authors, since, until, noMerges };
 }
 
 export class GraphPanel {
@@ -382,6 +390,7 @@ export class GraphPanel {
           ...cur,
           ref: args.ref === undefined ? cur.ref : args.ref,
           scopeMode: args.scopeMode === undefined ? cur.scopeMode : args.scopeMode,
+          includeRemote: args.includeRemote === undefined ? cur.includeRemote : !!args.includeRemote,
           authors: args.authors === undefined ? cur.authors : args.authors,
           since: args.since ?? cur.since,
           until: args.until ?? cur.until,
@@ -669,6 +678,15 @@ export class GraphPanel {
         if (!p) throw new Error(this.t('projectNotFound', { path: String(args.id ?? '') }));
         if (!fs.existsSync(p.path)) throw new Error(this.t('projectNotFound', { path: p.path }));
         await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(p.path), { forceNewWindow: !!args.newWindow });
+        return null;
+      }
+      case 'projects.reorder': {
+        // 拖拽排序（v0.38）：未知 id 忽略、缺漏项原序垫底（applyProjectOrder 防御并发不一致）；
+        // 顺序无变化（拖回原位）不落盘不推送
+        const list = this.readProjects();
+        const ids = Array.isArray(args.ids) ? args.ids.map(String) : [];
+        const next = applyProjectOrder(list, ids);
+        if (next.some((p, i) => p !== list[i])) await this.saveProjects(next);
         return null;
       }
 
@@ -1151,9 +1169,9 @@ export class GraphPanel {
     );
   }
 
-  /** per-repo 初始筛选：范围档取自配置（Issue #24 D2：默认 local） */
+  /** per-repo 初始筛选：范围/远程可见性取自配置（SourceTree 样式：readConfig 已归一化旧值 local） */
   private defaultFilter(): LogFilter {
-    return { ref: null, scopeMode: this.config.graphBranchScope, authors: [], since: '', until: '', noMerges: false };
+    return { ref: null, scopeMode: this.config.graphBranchScope, includeRemote: this.config.graphShowRemote, authors: [], since: '', until: '', noMerges: false };
   }
 
   /** 由最近一次 repoState 的 refs 快照组装范围起点（loadMore/补页；快照漂移由指纹校验兜底） */

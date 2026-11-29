@@ -104,7 +104,8 @@
 
   // 2. 切到文件视图 → 自动拉根目录 → 面包屑导航到 B/A
   const segBtns = () => [...document.querySelectorAll('.gg-viewseg-btn')];
-  const filesBtn = segBtns().find(b => b.textContent.includes('文件'));
+  // 精确匹配「文件 / Files」：v0.37.0 把「工作副本」更名为「文件状态」后，子串「文件」会先命中工作视图按钮
+  const filesBtn = segBtns().find(b => /^(文件|Files)$/.test((b.textContent || '').trim()));
   assert('第四视图按钮存在', !!filesBtn);
   filesBtn.click();
   await sleep(300);

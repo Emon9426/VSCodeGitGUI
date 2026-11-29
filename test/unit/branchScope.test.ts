@@ -1,6 +1,9 @@
 /**
- * Issue #24 图形范围单测：scopeStartRefs 由 refs 快照推导 git log 起点
- * （local=全部分支+仍存在的上游 / current=HEAD 分支+上游 / ref 精选直通 / 其余 null→--all）。
+ * 图形范围单测（SourceTree 样式改造）：scopeStartRefs 由 refs 快照推导 git log 起点。
+ * 语义 = 范围（all/current）× 远程可见性（includeRemote，缺省 true）正交：
+ * all+远程 → null（--all）/ all+仅本地 → 本地分支全名 /
+ * current+远程 → 当前分支+仍存在的上游 / current+仅本地 → 仅当前分支；
+ * ref 精选直通；旧值 'local' 不命中任何分支 → 按 all 处理。
  */
 import { describe, expect, it } from 'vitest';
 import { scopeStartRefs, buildRefTree, type RawRef } from '../../src/git/parse';
@@ -10,42 +13,42 @@ const B = (name: string, upstream?: string) => ({ name, fullName: 'refs/heads/' 
 const REMOTES = new Set(['refs/remotes/origin/main', 'refs/remotes/origin/feature/x']);
 
 describe('scopeStartRefs：ref 精选直通（现状语义不变）', () => {
-  it('ref 非空时忽略 scopeMode，直通该 ref', () => {
-    expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: 'refs/remotes/origin/feature/x', scopeMode: 'local' }))
+  it('ref 非空时忽略 scopeMode/includeRemote，直通该 ref', () => {
+    expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: 'refs/remotes/origin/feature/x', scopeMode: 'current', includeRemote: false }))
       .toEqual(['refs/remotes/origin/feature/x']);
-    expect(scopeStartRefs([], new Set(), undefined, { ref: 'v1.0.0', scopeMode: 'current' }))
+    expect(scopeStartRefs([], new Set(), undefined, { ref: 'v1.0.0', scopeMode: 'all' }))
       .toEqual(['v1.0.0']);
   });
 });
 
-describe('scopeStartRefs：local = 本地分支 + 各自仍存在的上游', () => {
-  it('含无上游的纯本地分支（决议 D1）；上游用全限定名', () => {
+describe('scopeStartRefs：all + includeRemote=false = 仅本地分支（不含上游）', () => {
+  it('收集全部分支全名，上游一律不加入', () => {
     const out = scopeStartRefs(
       [B('main', 'origin/main'), B('feature/x', 'origin/feature/x'), B('local-only')],
-      REMOTES, 'main', { ref: null, scopeMode: 'local' },
+      REMOTES, 'main', { ref: null, scopeMode: 'all', includeRemote: false },
     )!;
     expect(out).toContain('refs/heads/main');
-    expect(out).toContain('refs/remotes/origin/main');
     expect(out).toContain('refs/heads/feature/x');
-    expect(out).toContain('refs/remotes/origin/feature/x');
     expect(out).toContain('refs/heads/local-only');
-    expect(out).toHaveLength(5);   // 多分支指向同一上游时 Set 去重
-  });
-
-  it('上游指向已 prune 的远端分支时剔除（防 unknown revision）', () => {
-    const out = scopeStartRefs([B('main', 'origin/gone')], REMOTES, 'main', { ref: null, scopeMode: 'local' })!;
-    expect(out).toEqual(['refs/heads/main']);
+    expect(out.some(r => r.startsWith('refs/remotes/'))).toBe(false);
   });
 
   it('空仓库无分支 → null（回退 --all）', () => {
-    expect(scopeStartRefs([], new Set(), undefined, { ref: null, scopeMode: 'local' })).toBeNull();
+    expect(scopeStartRefs([], new Set(), undefined, { ref: null, scopeMode: 'all', includeRemote: false })).toBeNull();
   });
 });
 
-describe('scopeStartRefs：current = 当前分支 + 其上游', () => {
-  it('HEAD 分支含上游', () => {
+describe('scopeStartRefs：current = 当前分支，远程可见时附带上游', () => {
+  it('includeRemote=true（含缺省）：HEAD 分支 + 仍存在的上游', () => {
     expect(scopeStartRefs([B('main', 'origin/main')], REMOTES, 'main', { ref: null, scopeMode: 'current' }))
       .toEqual(['refs/heads/main', 'refs/remotes/origin/main']);
+    expect(scopeStartRefs([B('main', 'origin/main')], REMOTES, 'main', { ref: null, scopeMode: 'current', includeRemote: true }))
+      .toEqual(['refs/heads/main', 'refs/remotes/origin/main']);
+  });
+
+  it('includeRemote=false：仅当前分支（即使有上游）', () => {
+    expect(scopeStartRefs([B('main', 'origin/main')], REMOTES, 'main', { ref: null, scopeMode: 'current', includeRemote: false }))
+      .toEqual(['refs/heads/main']);
   });
 
   it('HEAD 分支无上游：仅本地分支', () => {
@@ -53,8 +56,15 @@ describe('scopeStartRefs：current = 当前分支 + 其上游', () => {
       .toEqual(['refs/heads/dev']);
   });
 
+  it('上游指向已 prune 的远端分支时剔除（防 unknown revision）', () => {
+    expect(scopeStartRefs([B('main', 'origin/gone')], REMOTES, 'main', { ref: null, scopeMode: 'current' }))
+      .toEqual(['refs/heads/main']);
+  });
+
   it('detached HEAD → HEAD（UI 侧另行提示）', () => {
-    expect(scopeStartRefs([B('main')], REMOTES, undefined, { ref: null, scopeMode: 'current' }))
+    expect(scopeStartRefs([B('main')], REMOTES, undefined, { ref: null, scopeMode: 'current', includeRemote: true }))
+      .toEqual(['HEAD']);
+    expect(scopeStartRefs([B('main')], REMOTES, undefined, { ref: null, scopeMode: 'current', includeRemote: false }))
       .toEqual(['HEAD']);
   });
 
@@ -64,10 +74,17 @@ describe('scopeStartRefs：current = 当前分支 + 其上游', () => {
   });
 });
 
-describe('scopeStartRefs：all / 未识别 → null（--all）', () => {
-  it('all 与缺省 scopeMode 均返回 null', () => {
+describe('scopeStartRefs：all + 远程可见（含缺省/旧值降级）→ null（--all）', () => {
+  it('includeRemote 缺省/true 且 scopeMode=all 均返回 null', () => {
     expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: null, scopeMode: 'all' })).toBeNull();
     expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: null })).toBeNull();
+    expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: null, scopeMode: 'all', includeRemote: true })).toBeNull();
+  });
+
+  it("旧值 'local' 不命中任何分支 → 按 all 处理（宿主已归一化，此处仅兜底）", () => {
+    expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: null, scopeMode: 'local' })).toBeNull();
+    expect(scopeStartRefs([B('main')], REMOTES, 'main', { ref: null, scopeMode: 'local', includeRemote: false }))
+      .toEqual(['refs/heads/main']);
   });
 });
 

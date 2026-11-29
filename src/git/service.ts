@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Commit, CommitDetail, DiffPayload, FileChange, FileEntry, LogFilter, PullSummaryEntry, RepoState, DiffLine, DiffHunk } from '../common/models';
 import { GitError, type GitExecutor } from './executor';
+import { applyPushFlags, unpushedShasOf } from './pushState';
 import {
   LOG_FORMAT, SUMMARY_FORMAT, EACH_REF_FORMAT, parseLog, parseSummaryLog, parseForEachRef, parseFiles, parseStatus, parseStatusZ,
   parseUnifiedDiff, countDiffLines, buildRefTree, scopeStartRefs, type RawRef, type StatusInfo,
@@ -162,11 +163,18 @@ export class GitService {
       // 等号形式：值整体作为选项参数（execFile 无 shell，无注入面）；多个 --author 为或关系
       if (name) args.push('--author=' + name);
     }
+    // 未推送集合（v0.39）与 log 并行起跑：有远程跟踪分支才值得多跑一次 rev-list；
+    // 失败（如空仓库 rev-list HEAD 报错）按未知处理，不打标志
+    const unpushedP = ctx && ctx.remoteBranches.size > 0 ? unpushedShasOf(this.exec, root) : null;
     try {
       const r = await this.exec.exec(root, args, { timeoutMs: 60_000 });
       const page = parseLog(r.stdout, ctx ?? {});
       const win = authorDateWindow(filter.since, filter.until);
       const commits = win ? page.filter(c => win.contains(c)) : page;
+      if (unpushedP) {
+        const set = await unpushedP;
+        if (set) applyPushFlags(commits, set);
+      }
       return { commits, hasMore: page.length === limit, scanned: scanOffset + page.length };
     } catch (e) {
       if (e instanceof GitError && /does not have any commits yet|ambiguous argument/i.test(e.message)) {
@@ -209,6 +217,7 @@ export class GitService {
       status: { dirtyCount: status.info.dirtyCount },
       filterRef: filter.ref,
       scopeMode: filter.scopeMode ?? 'all',
+      includeRemote: filter.includeRemote ?? true,
       logFilter: { authors: filter.authors, since: filter.since, until: filter.until, noMerges: filter.noMerges },
       commits,
       commitsLoaded: commits.length,

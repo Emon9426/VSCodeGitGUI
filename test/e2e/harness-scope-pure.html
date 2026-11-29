@@ -24,11 +24,12 @@
 <script src="../../out/webview.js"></script>
 <script>
 /**
- * Issue #92 防回归：「纯提交」并入 全部|本地|当前 分段器（第 4 段视图开关），视图组四变三。
- *  T1 分段器四段（前三范围 + .pure 第 4 段「纯提交」，双线分隔）；视图组三按钮且无「纯提交」
- *  T2 点第 4 段 → ui:setView(view=pure) + 第 4 段 .on
- *  T3 pure 视图下点「本地」→ setFilter(scopeMode=local) + 前三段与第 4 段各自 .on（正交生效）
- *  T4 再点第 4 段 → 回 graph（ui:setView view=graph + .on 消失）
+ * SourceTree 样式范围控件 + 「纯提交」独立开关 防回归（原 #92 harness 改造版）。
+ *  T1 范围组 = 下拉（所有分支/当前分支 两项）+ Checkbox「远程分支」+ 独立「纯提交」按钮（双线区隔）；视图组三按钮且无「纯提交」
+ *  T2 点「纯提交」→ ui:setView(view=pure) + .on
+ *  T3 pure 视图下切下拉「当前分支」→ setFilter(scopeMode=current) 且纯提交仍 .on（正交生效）；
+ *     勾掉 Checkbox → setFilter(includeRemote=false)；ref 精选时范围组淡化
+ *  T4 再点「纯提交」→ 回 graph（ui:setView view=graph + .on 消失）
  */
 (async () => {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -36,6 +37,18 @@
   const finish = (r) => { window.__result = r; document.title = 'e2e:' + r; };
   const fails = [];
   const ok = (name, cond, detail) => { if (!cond) fails.push(name + (detail ? '(' + detail + ')' : '')); };
+  const state = (v) => ({
+    t: 'repoState',
+    state: {
+      repoId: 'r1',
+      head: { sha: 'a' + '0'.repeat(39), branch: 'main', detached: false },
+      branches: [{ name: 'main', fullName: 'refs/heads/main', sha: 'a' + '0'.repeat(39), isHead: true, subject: 's' }],
+      remotes: [], tags: [],
+      status: { dirtyCount: 0 },
+      filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
+      commits: Array.from({ length: 3 }, (_, i) => commit(i)), commitsLoaded: 3, hasMore: false, stateVersion: v,
+    },
+  });
 
   for (let i = 0; i < 100 && !window.__sent.some(m => m && m.t === 'bootstrap'); i++) await sleep(50);
   if (!window.__sent.some(m => m && m.t === 'bootstrap')) { finish('FAIL: no bootstrap'); return; }
@@ -61,25 +74,21 @@
     committer: { name: 'e2e', email: 'e2e@test', date: '2026-09-28T10:00:00+08:00' },
     subject: 'C' + i, body: '', refs: [],
   });
-  window.__send({
-    t: 'repoState',
-    state: {
-      repoId: 'r1',
-      head: { sha: 'a' + '0'.repeat(39), branch: 'main', detached: false },
-      branches: [{ name: 'main', fullName: 'refs/heads/main', sha: 'a' + '0'.repeat(39), isHead: true, subject: 's' }],
-      remotes: [], tags: [],
-      status: { dirtyCount: 0 },
-      filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
-      commits: Array.from({ length: 3 }, (_, i) => commit(i)), commitsLoaded: 3, hasMore: false, stateVersion: 1,
-    },
-  });
+  window.__send(state(1));
   await twoFrames(); await sleep(150);
 
-  // ---------- T1：四段分段器 + 视图组三按钮 ----------
-  const seg = document.querySelector('.gg-scope-seg');
-  const segBtns = seg ? [...seg.querySelectorAll('.gg-scope-btn')] : [];
-  ok('T1-seg-four', segBtns.length === 4, 'got ' + segBtns.length);
-  const pureSeg = seg?.querySelector('.gg-scope-btn.pure');
+  // ---------- T1：下拉 + Checkbox + 独立纯提交按钮 ----------
+  const box = document.querySelector('.gg-scope-box');
+  const sel = box?.querySelector('select.gg-scope-sel') ?? null;
+  const opts = sel ? [...sel.options] : [];
+  ok('T1-scope-select', !!sel, String(!!sel));
+  ok('T1-two-options', opts.length === 2, 'got ' + opts.length);
+  ok('T1-opt-all', opts.some(o => o.value === 'all' && /所有分支/.test(o.textContent || '')), opts.map(o => o.value + '=' + o.textContent).join(','));
+  ok('T1-opt-current', opts.some(o => o.value === 'current' && /当前分支/.test(o.textContent || '')));
+  const remoteCheck = box?.querySelector('label.gg-remote-check') ?? null;
+  const remoteCb = remoteCheck?.querySelector('input[type="checkbox"]') ?? null;
+  ok('T1-remote-check', !!remoteCheck && !!remoteCb && /远程分支/.test(remoteCheck.textContent || ''), remoteCheck?.textContent);
+  const pureSeg = box?.querySelector('.gg-scope-btn.pure') ?? null;
   ok('T1-pure-label', !!pureSeg && /纯提交/.test(pureSeg.textContent || ''), pureSeg?.textContent);
   const bl = pureSeg ? getComputedStyle(pureSeg).borderLeftStyle : '';
   ok('T1-pure-divider', bl === 'double', 'borderLeftStyle=' + bl);
@@ -87,7 +96,7 @@
   ok('T1-viewseg-three', viewBtns.length === 3, 'got ' + viewBtns.length);
   ok('T1-viewseg-no-pure', !viewBtns.some(b => /纯提交/.test(b.textContent || '')));
 
-  // ---------- T2：点第 4 段 → pure ----------
+  // ---------- T2：点「纯提交」→ pure ----------
   const sentView = v => window.__sent.some(m => m && m.cmd === 'ui:setView' && m.args?.view === v);
   pureSeg?.click();
   await twoFrames(); await sleep(60);
@@ -95,29 +104,31 @@
   ok('T2-pure-on', pureSeg?.classList.contains('on'));
   ok('T2-graph-btn-off', !viewBtns[0]?.classList.contains('on'));   // 视图组「提交图」不亮（当前=pure）
 
-  // ---------- T3：pure 态下点「本地」→ 范围正交生效 ----------
-  // 真机里高亮等宿主回推 repoState（scopeMode 持久化后）才刷新——mock 补推同款状态
-  const localBtn = segBtns.find(b => /本地/.test(b.textContent || ''));
-  localBtn?.click();
+  // ---------- T3：pure 态下切下拉/Checkbox → 范围与远程正交生效 ----------
+  // 真机里选中态等宿主回推 repoState 才刷新——mock 补推同款状态
+  if (sel) { sel.value = 'current'; sel.dispatchEvent(new Event('change')); }
   await twoFrames(); await sleep(40);
-  ok('T3-setfilter-local', window.__sent.some(m => m && m.cmd === 'setFilter' && m.args?.scopeMode === 'local'));
-  window.__send({
-    t: 'repoState',
-    state: {
-      repoId: 'r1',
-      head: { sha: 'a' + '0'.repeat(39), branch: 'main', detached: false },
-      branches: [{ name: 'main', fullName: 'refs/heads/main', sha: 'a' + '0'.repeat(39), isHead: true, subject: 's' }],
-      remotes: [], tags: [],
-      status: { dirtyCount: 0 },
-      scopeMode: 'local', filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: true },
-      commits: Array.from({ length: 3 }, (_, i) => commit(i)), commitsLoaded: 3, hasMore: false, stateVersion: 2,
-    },
-  });
+  ok('T3-setfilter-current', window.__sent.some(m => m && m.cmd === 'setFilter' && m.args?.scopeMode === 'current'));
+  if (remoteCb) { remoteCb.checked = false; remoteCb.dispatchEvent(new Event('change')); }
+  await twoFrames(); await sleep(40);
+  ok('T3-setfilter-noremote', window.__sent.some(m => m && m.cmd === 'setFilter' && m.args?.includeRemote === false));
+  const st3 = state(2);
+  st3.state.scopeMode = 'current';
+  st3.state.includeRemote = false;
+  st3.state.logFilter.noMerges = true;
+  window.__send(st3);
   await twoFrames(); await sleep(120);
-  ok('T3-local-on', localBtn?.classList.contains('on'));
-  ok('T3-pure-still-on', pureSeg?.classList.contains('on'));   // 范围切换不清第 4 段
+  ok('T3-select-current', sel?.value === 'current', 'value=' + sel?.value);
+  ok('T3-remote-unchecked', remoteCb?.checked === false, 'checked=' + remoteCb?.checked);
+  ok('T3-pure-still-on', pureSeg?.classList.contains('on'));   // 范围/远程切换不清纯提交
+  // ref 精选时范围组淡化、Checkbox 不退出精选
+  const stRef = state(3);
+  stRef.state.filterRef = 'refs/heads/main';
+  window.__send(stRef);
+  await twoFrames(); await sleep(120);
+  ok('T3-inactive-on-ref', box?.classList.contains('inactive') === true);
 
-  // ---------- T4：再点第 4 段 → 回 graph ----------
+  // ---------- T4：再点「纯提交」→ 回 graph ----------
   const sentCount0 = window.__sent.filter(m => m && m.cmd === 'ui:setView').length;
   pureSeg?.click();
   await twoFrames(); await sleep(60);

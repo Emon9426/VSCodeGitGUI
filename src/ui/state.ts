@@ -8,8 +8,12 @@ import type { GraphData } from '../graph/lanes';
 export interface App {
   selectRepo(repoId: string): void;
   setFilter(ref: string | null): void;
-  /** 切换图形范围（Issue #24）：同时退出单 ref 精选（ref 置空） */
+  /** 切换图形分支范围（SourceTree 样式）：同时退出单 ref 精选（ref 置空） */
   setScope(mode: GraphScope): void;
+  /** 切换远程分支可见性（与范围正交）：保持当前 ref 精选不变（ref 优先于范围） */
+  setRemoteVisible(v: boolean): void;
+  /** 范围+远程一次设齐（branchPicker 范围行）：退出单 ref 精选 */
+  setScopeRemote(mode: GraphScope, remote: boolean): void;
   /** 更新作者（多选）/时间段/纯提交筛选（与当前 ref 筛选合并后发送） */
   setLogFilter(f: { authors: string[]; since: string; until: string; noMerges?: boolean }): void;
   selectCommit(sha: string): void;
@@ -93,6 +97,8 @@ export interface App {
   projectPickFolder(): Promise<string | null>;
   /** 双击/菜单打开工程：newWindow=false 当前窗口替换，true 新窗口 */
   projectOpen(id: string, newWindow: boolean): void;
+  /** 拖拽排序：按新顺序的 id 列表持久化（webview 侧已乐观重排，宿主落 globalState 后推 projectsChanged） */
+  projectReorder(ids: string[]): void;
   // 文件历史页（v0.14）
   /** 地址栏/面包屑导航到目录（拉取该目录直接子项）；opts.select=导航后选中定位（explorer 直达） */
   filesNavigate(dir: string, opts?: { select?: string; fallback?: boolean }): void;
@@ -123,7 +129,7 @@ export interface App {
 export const S = {
   config: {
     language: 'auto', dateFormat: 'datetime', rowHeightPx: 24, graphStyle: 'github',
-    graphColumnWidth: 180, graphBranchScope: 'local', branchGroupByPrefix: true,
+    graphColumnWidth: 180, graphBranchScope: 'all', graphShowRemote: false, branchGroupByPrefix: true,
     maxTagChips: 2, showRemoteChips: true, detailPanelPosition: 'bottom',
     commitPageSize: 500, maxAutoLoad: 20000, fetchPrune: true,
     netStallTimeout: 180,

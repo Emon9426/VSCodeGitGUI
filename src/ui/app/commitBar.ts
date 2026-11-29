@@ -339,19 +339,22 @@ export function createCommitBar(app: App): CommitBar {
       : blocked ?? (w.state?.staged.length ? S.t('aiGenerateTitle') : S.t('aiGenerateAll'));
     if (w.aiBusy) input.readOnly = true; else input.readOnly = false;
 
-    // 模型下拉
+    // 模型下拉：首项 Auto（默认）——未显式选择时不锁定具体模型，
+    // 生成时按「设置的首选模型族 → Copilot 默认模型」自动挑选
     modelSel.classList.toggle('hidden', !w.aiModels.length);
+    modelSel.title = S.t('aiModelAutoTip');
     if (w.aiModels.length) {
       modelSel.textContent = '';
+      const auto = el('option', undefined, S.t('aiModelAuto')) as HTMLOptionElement;
+      auto.value = '';
+      auto.selected = !w.aiModelId;
+      modelSel.appendChild(auto);
       for (const m of w.aiModels) {
         const o = el('option', undefined, m.name) as HTMLOptionElement;
         o.value = m.id;
-        o.selected = m.id === (w.aiModelId ?? w.aiModels.find(x => x.isDefault)?.id ?? w.aiModels[0].id);
+        o.selected = m.id === w.aiModelId;
         modelSel.appendChild(o);
       }
-    }
-    if (!w.aiModelId && w.aiModels.length) {
-      w.aiModelId = w.aiModels.find(x => x.isDefault)?.id ?? w.aiModels[0].id;
     }
 
     recentLabel.textContent = S.t('recentMsg');

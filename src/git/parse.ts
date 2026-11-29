@@ -356,38 +356,34 @@ export function parseUnifiedDiff(text: string): UnifiedDiff {
 }
 
 /**
- * 图形范围起点（Issue #24）：由当前 refs 快照推导 git log 起点。
+ * 图形范围起点（Issue #24；SourceTree 样式改造：范围 × 远程可见性 正交）。由当前 refs 快照推导 git log 起点：
  * - ref 精选：直通该 ref（现状语义不变）
- * - local：全部本地分支 + 各自上游（无上游的纯本地分支也在内；上游引用须仍存在于
- *   remoteFullNames——上游指向已 prune 的远端分支时剔除，防 unknown revision）
- * - current：当前分支 + 其上游；detached HEAD 退化为 HEAD
- * - all / 未识别：返回 null（调用方用 --all）
- * 上游一律用全限定 refs/remotes/<upstream>，避免与本地分支短名歧义。
+ * - current + 含远程：当前分支 + 其上游（上游须仍存在于 remoteFullNames，防 unknown revision）；detached HEAD 退化为 HEAD
+ * - current + 仅本地：仅当前分支
+ * - all + 含远程 / 未识别（含旧值 local 降级）：返回 null（调用方用 --all）
+ * - all + 仅本地：全部本地分支全名（不含上游）
+ * 上游一律用全限定 refs/remotes/<upstream>，避免与本地分支短名歧义；includeRemote 缺省视为 true（兼容旧调用方）。
  */
 export function scopeStartRefs(
   branches: { name: string; fullName: string; upstream?: string }[],
   remoteFullNames: Set<string>,
   headBranch: string | undefined,
-  filter: { ref: string | null; scopeMode?: string },
+  filter: { ref: string | null; scopeMode?: string; includeRemote?: boolean },
 ): string[] | null {
   if (filter.ref) return [filter.ref];
-  const upstreamRef = (up: string | undefined): string | null =>
-    up ? (remoteFullNames.has('refs/remotes/' + up) ? 'refs/remotes/' + up : null) : null;
-  if (filter.scopeMode === 'local') {
-    const out = new Set<string>();
-    for (const b of branches) {
-      out.add(b.fullName);
-      const up = upstreamRef(b.upstream);
-      if (up) out.add(up);
-    }
-    return out.size ? [...out] : null;   // 空仓库无分支：等价回退 --all
-  }
+  const withRemote = filter.includeRemote !== false;
   if (filter.scopeMode === 'current') {
     if (!headBranch) return ['HEAD'];
     const head = branches.find(b => b.name === headBranch);
     if (!head) return ['refs/heads/' + headBranch];
-    const up = upstreamRef(head.upstream);
+    if (!withRemote) return [head.fullName];
+    const up = head.upstream && remoteFullNames.has('refs/remotes/' + head.upstream)
+      ? 'refs/remotes/' + head.upstream : null;
     return up ? [head.fullName, up] : [head.fullName];
+  }
+  if (!withRemote) {
+    const out = branches.map(b => b.fullName);
+    return out.length ? out : null;   // 空仓库无分支：等价回退 --all
   }
   return null;
 }

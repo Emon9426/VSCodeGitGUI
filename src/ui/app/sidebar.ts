@@ -7,6 +7,7 @@
  * HEAD 行 = 分支图标右上角绿点角标；计数徽章胶囊化；对齐网格 = 52 + 20×深度。
  */
 import type { BranchInfo } from '../../common/models';
+import { applyProjectOrder } from '../../common/projects';
 import { S, type App } from '../state';
 import { el, clearChildren } from '../util';
 import { iconSvg, type IconName } from '../icons';
@@ -195,6 +196,16 @@ export function createSidebar(app: App): Sidebar {
     });
   }
 
+  // ---------- 工程拖拽排序（v0.38）：整行 HTML5 DnD ----------
+
+  let dragProjId: string | null = null;
+
+  function clearProjDropMarks(): void {
+    for (const it of projSec.list.querySelectorAll('.drop-above, .drop-below')) {
+      it.classList.remove('drop-above', 'drop-below');
+    }
+  }
+
   /** 折叠组（Issue #24 二轮；v0.23.2 递归多级）：一级（本地 / 远程·<remote>）与前缀组（任意深度）共用骨架；
    *  #84 图标化：折叠箭头 = chevronRight SVG（展开 .open 旋转 90°），一级组头带类型图标（branch/syncFetch），
    *  计数徽章胶囊化；缩进 = 52px 基准 + 20px×深度（--k/--d），一级组头与子行图标列严格对齐；
@@ -343,6 +354,51 @@ export function createSidebar(app: App): Sidebar {
     item.appendChild(el('span', 'gg-side-sub', p.path));
     item.title = `${p.name}\n${p.path}\n${S.t('projectSwitchTip')}`;
     item.addEventListener('dblclick', () => app2.projectOpen(p.id, false));   // 双击：当前窗口切换
+    // 拖拽排序（v0.38）：行只有 dblclick/contextmenu 无 click，原生 DnD 零冲突；
+    // 拖动中指示线即时反馈，drop 本地乐观重排后一条 rpc 持久化（宿主推 projectsChanged 幂等回显）
+    item.draggable = true;
+    item.addEventListener('dragstart', e => {
+      dragProjId = p.id;
+      item.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', p.id);   // Chromium 需有数据才可靠启动拖拽
+      }
+    });
+    item.addEventListener('dragover', e => {
+      if (!dragProjId) return;
+      clearProjDropMarks();
+      if (dragProjId === p.id) return;   // 源行自身：无落点
+      e.preventDefault();   // 允许 drop
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const r = item.getBoundingClientRect();
+      item.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-above' : 'drop-below');
+    });
+    item.addEventListener('drop', e => {
+      e.preventDefault();
+      const dragId = dragProjId;
+      clearProjDropMarks();
+      dragProjId = null;
+      if (!dragId || dragId === p.id) return;
+      // 落点行上半 = 插到其前、下半 = 其后（与 dragover 指示线同公式，按 drop 坐标现算）
+      const r = item.getBoundingClientRect();
+      const before = e.clientY < r.top + r.height / 2;
+      const ids = S.projects.map(x => x.id);
+      const from = ids.indexOf(dragId);
+      if (from < 0) return;
+      ids.splice(from, 1);
+      const to = ids.indexOf(p.id);
+      if (to < 0) return;   // 拖拽中列表被外部刷新：放弃本次
+      ids.splice(before ? to : to + 1, 0, dragId);
+      S.projects = applyProjectOrder(S.projects, ids);
+      update();
+      app2.projectReorder(ids);
+    });
+    item.addEventListener('dragend', () => {
+      item.classList.remove('dragging');
+      clearProjDropMarks();
+      dragProjId = null;
+    });
     item.addEventListener('contextmenu', e => {
       e.preventDefault();
       showContextMenu([

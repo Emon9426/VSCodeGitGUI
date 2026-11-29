@@ -21,7 +21,7 @@ import { buildPrefixTree, countNode, stripRemote, walkPrefixTree, type PrefixNod
 import { openModal, toast } from './overlays';
 
 type Row =
-  | { kind: 'scope'; mode: GraphScope; label: string; active: boolean }
+  | { kind: 'scope'; mode: GraphScope; remote: boolean; label: string; active: boolean }
   | { kind: 'local'; b: BranchInfo; active: boolean }
   | { kind: 'remote'; b: BranchInfo; remote: string; hasLocal: boolean }
   | { kind: 'create' };   // 新建分支（checkout -b），仅 checkout 模式渲染
@@ -80,10 +80,17 @@ export function openBranchPicker(app: App, mode: 'filter' | 'checkout' | 'pullFr
    *  #40：checkout 模式只收「可检出」条目——本地分支不进列表，远程分支剔除已有本地同名者 */
   const all: { row: Row; display: string; sub: string }[] = [];
   if (mode === 'filter') {
+    // 范围 × 远程 4 组合（SourceTree 样式）：与工具栏下拉+Checkbox 一一对应，一次设齐
     const scope: GraphScope = st.scopeMode ?? S.config.graphBranchScope;
-    for (const m of ['all', 'local', 'current'] as const) {
-      const label = S.t(`scope${m[0].toUpperCase()}${m.slice(1)}`);
-      all.push({ row: { kind: 'scope', mode: m, label, active: !st.filterRef && scope === m }, display: label, sub: '' });
+    const remoteCur = st.includeRemote ?? S.config.graphShowRemote;
+    const combos: { mode: GraphScope; remote: boolean; label: string }[] = [
+      { mode: 'all', remote: true, label: S.t('scopeAllWithRemote') },
+      { mode: 'all', remote: false, label: S.t('scopeAllLocalOnly') },
+      { mode: 'current', remote: true, label: S.t('scopeCurrentWithRemote') },
+      { mode: 'current', remote: false, label: S.t('scopeCurrentLocalOnly') },
+    ];
+    for (const c of combos) {
+      all.push({ row: { kind: 'scope', mode: c.mode, remote: c.remote, label: c.label, active: !st.filterRef && scope === c.mode && remoteCur === c.remote }, display: c.label, sub: '' });
     }
   }
   // Issue #116：pullFrom 只收远端分支（本地分支隐藏——来源统一为取远端最新）；
@@ -368,7 +375,7 @@ export function openBranchPicker(app: App, mode: 'filter' | 'checkout' | 'pullFr
     rows[active]?.scrollIntoView({ block: 'nearest' });
   }
 
-  /** 确认条目：scope → setScope；local → 过滤/检出；remote → 过滤 / 内联输入本地名；create → 内联输入新名 */
+  /** 确认条目：scope → setScopeRemote（范围+远程一次设齐）；local → 过滤/检出；remote → 过滤 / 内联输入本地名；create → 内联输入新名 */
   function pick(e: Entry): void {
     const r = e.row;
     if (r.kind === 'create') {
@@ -386,7 +393,7 @@ export function openBranchPicker(app: App, mode: 'filter' | 'checkout' | 'pullFr
     const src = all.find(a => a.row === r);
     if (!src) return;
     if (r.kind === 'scope') {
-      app.setScope(r.mode);
+      app.setScopeRemote(r.mode, r.remote);
       close();
     } else if (mode === 'pullFrom') {
       // Issue #116：只列远端行——取远端最新合并（git pull <remote> <短名>）；

@@ -7,7 +7,7 @@ import { rpc } from '../rpc';
 import { S, type App } from '../state';
 import { el, formatTime } from '../util';
 import { GraphCanvas } from './graphCanvas';
-import { chipModels } from './chips';
+import { chipModels, pushChip } from './chips';
 import { showContextMenu, tagDialog } from './overlays';
 
 export interface CommitList {
@@ -280,11 +280,15 @@ export function createCommitList(app: App): CommitList {
   }
 
   function buildChips(c: Commit) {
-    return chipModels(c, {
+    const out = chipModels(c, {
       showRemoteChips: S.config.showRemoteChips,
       maxTagChips: S.config.maxTagChips,
       localNames: localNames(),
     });
+    // 未推送徽标置顶（v0.39）：紧跟提交说明最显眼；已推送/未知不挂
+    const pc = pushChip(c, S.t('unpushedChip'), S.t('unpushedChipTip'));
+    if (pc) out.unshift(pc);
+    return out;
   }
 
   function commitMenu(c: Commit, x: number, y: number): void {
