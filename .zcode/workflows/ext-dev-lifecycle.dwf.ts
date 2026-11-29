@@ -69,8 +69,8 @@ interface RepoProfile {
   releaseConvention: string;
   /** 这个仓库对长期记忆的约定，复盘时告诉主持人。 */
   memoryConvention: string;
-  /** 开工自检脚本（相对仓库根，用 Git Bash 运行）；非 0 退出就停止，不进入后面的环节。没有的仓库不填。 */
-  preflightScript?: string;
+  /** 开工前是否先跑仓库自带的 scripts/issue-flow.sh preflight；不通过就停止，不进入后面的环节。 */
+  preflight?: boolean;
 }
 
 const PROFILES: Record<string, RepoProfile> = {
@@ -79,8 +79,8 @@ const PROFILES: Record<string, RepoProfile> = {
     localDir: "D:/01_WorkSpace/01_Project/09_GitGraph",
     extensionId: "EmonZhang3438.gitboard",
     ruleFiles: ["AGENTS.md", "docs/issue-workflow.md"],
-    // AGENTS.md 规定无人值守开工前必须先跑它：GitHub 连通性、gh 登录、安全门禁模式、工作区、残留进程等
-    preflightScript: "scripts/issue-flow.sh",
+    // AGENTS.md 规定无人值守开工前必须先跑自检：GitHub 连通性、gh 登录、安全门禁模式、工作区、残留进程等
+    preflight: true,
     fastScripts: ["typecheck"],
     unitScripts: ["test"],
     strongScripts: ["typecheck", "test"],
@@ -652,19 +652,15 @@ const PR_FIELDS = "number,mergeable,mergeStateStatus,headRefOid,state,body,url";
 
 /* ---------- 开工自检 ---------- */
 
-if (profile.preflightScript !== undefined) {
+if (profile.preflight === true) {
   phase("开工自检");
   setStage("开工自检", "进行中", "");
-  // 用 Git Bash 的绝对路径：Windows 的 PATH 里通常只有 git.exe，直接写 bash 可能找不到程序或落到 WSL。
-  const checked = await world.run("C:/Program Files/Git/bin/bash.exe", ["-c", `cd "${dir}" && ${profile.preflightScript} preflight`], {
-    timeoutMs: 300_000,
-    output: { tail: 16_384 },
-  });
+  const checked = await issueFlow(dir, ["preflight"], 300_000);
   if (checked.exitCode !== 0) {
-    return await finish(`开工自检没有通过（${profile.preflightScript} preflight），没有开始任何改动：\n\n${tailOf(checked, 6000)}`);
+    return await finish(`开工自检没有通过（scripts/issue-flow.sh preflight），没有开始任何改动：\n\n${tailOf(checked, 6000)}`);
   }
-  setStage("开工自检", "已完成", `${profile.preflightScript} preflight 通过`);
-  verified.push(`${profile.preflightScript} preflight 通过：开工前检查了 GitHub 连通性、登录、安全门禁模式、工作区与残留进程`);
+  setStage("开工自检", "已完成", "scripts/issue-flow.sh preflight 通过");
+  verified.push("scripts/issue-flow.sh preflight 通过：开工前检查了 GitHub 连通性、登录、安全门禁模式、工作区与残留进程");
 }
 
 /**
