@@ -88,7 +88,8 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   await shot('overview.png');
 
   // ---- ② 纯提交视图 ----
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /纯提交|Pure/i.test(b.textContent))?.click()`);
+  // #92 起纯提交是范围组内独立按钮（.gg-scope-btn.pure，不在 .gg-viewseg——旧选择器静默空操作）
+  await E(`document.querySelector('.gg-scope-btn.pure')?.click()`);
   await sleep(2000);
   await shot('pure-view.png');
   await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /提交图|Graph/i.test(b.textContent) && !/纯/.test(b.textContent))?.click()`);

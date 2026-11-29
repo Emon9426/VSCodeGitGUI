@@ -11,8 +11,10 @@ export interface ConfigDto {
   rowHeightPx: number;            // 20 / 24 / 28
   graphStyle: 'curved' | 'angular' | 'github';
   graphColumnWidth: number;       // 120–260
-  /** 图形默认范围（Issue #24）：新仓库/无记忆筛选时的起点；all=全部引用 / local=本地分支+上游 / current=当前分支 */
+  /** 图形默认分支范围（Issue #24；SourceTree 样式收窄为两档）：all=所有分支 / current=当前分支；远程可见性另由 graphShowRemote 控制 */
   graphBranchScope: GraphScope;
+  /** 图形默认是否包含远程引用（SourceTree「显示远程分支」勾选；旧配置值 local 归一化为 all+false） */
+  graphShowRemote: boolean;
   /** 侧栏分支按 `/` 前缀分组（Issue #24 / #23） */
   branchGroupByPrefix: boolean;
   maxTagChips: number;
@@ -190,7 +192,7 @@ export type WVCommand =
   | 'loadMore'              // { offset }
   | 'commitDetail'          // { sha } -> CommitDetail
   | 'diff'                  // { mode:'commit'|'worktree'|'range', sha, base?, path } -> DiffPayload
-  | 'setFilter'             // { ref: string | null, scopeMode?: 'all'|'local'|'current', authors?, since?, until?, noMerges? }
+  | 'setFilter'             // { ref: string | null, scopeMode?: 'all'|'current', includeRemote?: boolean, authors?, since?, until?, noMerges? }
   | 'op:fetch'              // { remote?: string, all?: boolean }
   | 'op:pull'               // { strategy?, autostash? }——不传 remote/branch，按分支级配置解析（Issue #6 F1）
   | 'op:push'               // { remote, branch, setUpstream? }
@@ -250,6 +252,7 @@ export type WVCommand =
   | 'projects.remove'        // { id }
   | 'projects.pickFolder'    // {} -> { path } | null（系统文件夹选择对话框）
   | 'projects.open'          // { id, newWindow }（vscode.openFolder：当前窗口替换 / 新窗口）
+  | 'projects.reorder'       // { ids: string[] }（侧栏拖拽排序：按新顺序的工程 id 列表）→ 推 projectsChanged
   // 文件历史页（v0.14）；只读版本标签页复用 ui:openFileAt
   | 'files.ls'              // { dir } -> FileItem[]（目录直接子项：HEAD 快照 + 工作区 stat）
   | 'files.log'             // { path, follow } -> { items: FileHistoryItem[], chain: PathChain }（--follow 单命令）

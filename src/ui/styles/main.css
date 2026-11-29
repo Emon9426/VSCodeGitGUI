@@ -334,6 +334,11 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
   text-overflow: ellipsis;
   font-family: var(--vscode-editor-font-family);
 }
+/* 工程区拖拽排序（v0.38）：整行可抓取，源行半透明；落点指示 = 2px 主题色内嵌线（不占位） */
+.gg-side-item.project { cursor: grab; }
+.gg-side-item.project.dragging { opacity: .45; }
+.gg-side-item.project.drop-above { box-shadow: inset 0 2px 0 0 var(--vscode-focusBorder); }
+.gg-side-item.project.drop-below { box-shadow: inset 0 -2px 0 0 var(--vscode-focusBorder); }
 .gg-dot-badge {
   position: absolute; top: -2px; right: -3px;
   width: 6px; height: 6px; border-radius: 50%;
@@ -430,11 +435,23 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
   align-items: center;
   cursor: pointer;   /* #49：可点列表行统一 pointer（原 default 与侧栏/详情行两派） */
 }
+/* v0.40 未推送区（Issue #123）：未推送行淡橙底连成一片。须排在 :hover/.selected 之前——
+   同特异性后者胜，悬停/选中态自然盖过底色 */
+.gg-row.unpushed { background: color-mix(in srgb, var(--vscode-charts-orange) 9%, transparent); }
 .gg-row:hover { background: var(--vscode-list-hoverBackground); }
 .gg-row.selected {
   background: var(--vscode-list-activeSelectionBackground);
   color: var(--vscode-list-activeSelectionForeground);
   box-shadow: inset 3px 0 0 var(--vscode-focusBorder);
+}
+/* 推送边界线（Issue #123）：顶部连续未推送区的末行，行底 1px 橙色虚线 = 与已推送历史的分界。
+   伪元素定位：不占行高、不挤内容（Canvas 走线在其上方穿过） */
+.gg-row.push-boundary::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--vscode-charts-orange) 85%, transparent);
+  pointer-events: none;
 }
 .gg-cell { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .gg-cell.msg { display: flex; align-items: center; gap: 6px; }
@@ -470,6 +487,11 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
 .gg-chip.head.current { flex: none; min-width: 0; }
 .gg-chip.remote { color: var(--vscode-charts-purple); background: color-mix(in srgb, var(--vscode-charts-purple) 18%, transparent); }
 .gg-chip.tag { color: var(--vscode-charts-yellow); background: color-mix(in srgb, var(--vscode-charts-yellow) 18%, transparent); }
+/* 未推送徽标：橙（与 head 绿/remote 紫/tag 黄区分）；已推送/未知不挂标（全列表噪音）。
+   v0.39 逐行挂；v0.40（Issue #123）顶部连续未推送区改由行底色 + 边界行表达，仅区外零散未推送行保留逐行徽标 */
+.gg-chip.push { color: var(--vscode-charts-orange); background: color-mix(in srgb, var(--vscode-charts-orange) 18%, transparent); }
+/* v0.40 边界行徽标「↑ 以上未推送」（Issue #123）：透明底 + 虚线描边，与行底虚线同一语言；不可收缩 */
+.gg-chip.push.boundary { flex: none; background: transparent; border-color: currentColor; border-style: dashed; }
 .gg-chip.more { opacity: 0.8; }
 /* Issue #24：HEAD 徽标恒醒目（描边加粗）；存在同名本地分支的远程徽标降淡（影子指针） */
 .gg-chip.current { font-weight: 600; border-color: currentColor; }
@@ -528,6 +550,9 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
 .gg-sum-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
 .gg-sum-label { flex: none; width: 72px; color: var(--vscode-descriptionForeground); }
 .gg-sum-value { font-family: var(--vscode-editor-font-family); word-break: break-all; }
+/* v0.39 远端状态值：已推送绿 / 未推送橙（与列表徽标同语义） */
+.gg-sum-value.push-ok { color: var(--vscode-charts-green); }
+.gg-sum-value.push-pending { color: var(--vscode-charts-orange); }
 .gg-mini-btn { flex: none; margin-left: auto; padding: 0 6px; font-size: 11px; }
 
 .gg-message {
@@ -654,10 +679,15 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
   padding-bottom: 1px;
   user-select: none;
 }
-.gg-dl.add { background: var(--vscode-diffEditor-insertedTextBackground); }
-.gg-dl.add .gg-mark { color: var(--vscode-charts-green); }
-.gg-dl.del { background: var(--vscode-diffEditor-removedTextBackground); }
-.gg-dl.del .gg-mark { color: var(--vscode-charts-red); }
+/* 行级差异底色（浅绿=新增 A / 浅黄=修改 M / 浅红=删除 D）：color-mix 叠加主题
+   背景，明暗主题下均为浅色观感；mod 行内被更新的字符段（.gg-ch）用更深一档的黄 */
+.gg-dl.add { background: color-mix(in srgb, #3fb950 16%, transparent); }
+.gg-dl.add .gg-mark { color: var(--vscode-charts-green, #3fb950); font-weight: 600; }
+.gg-dl.del { background: color-mix(in srgb, #f85149 14%, transparent); }
+.gg-dl.del .gg-mark { color: var(--vscode-charts-red, #f85149); font-weight: 600; }
+.gg-dl.mod { background: color-mix(in srgb, #d4a72c 18%, transparent); }
+.gg-dl.mod .gg-mark { color: var(--vscode-charts-yellow, #d4a72c); font-weight: 600; }
+.gg-dl .gg-ch { background: color-mix(in srgb, #d4a72c 55%, transparent); border-radius: 2px; }
 
 /* ---------------- 菜单 / 对话框 / Toast ---------------- */
 
@@ -911,18 +941,24 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
   background: color-mix(in srgb, var(--vscode-charts-yellow) 75%, transparent); color: var(--vscode-editor-background);
 }
 
-/* 图形范围分段（Issue #24）：全部/本地/当前，与视图分段同骨架、更紧凑 */
-.gg-scope-seg { display: flex; border: 1px solid var(--vscode-dropdown-border, #666); border-radius: 5px; overflow: hidden; flex: none; }
-.gg-scope-btn {
-  display: inline-flex; align-items: center;
-  border: none; border-radius: 0; padding: 3px 9px;
-  background: transparent; color: var(--vscode-foreground); font-size: 12px; white-space: nowrap;
+/* 图形范围（SourceTree 样式改造）：下拉 所有分支/当前分支 + Checkbox 远程分支 + 纯提交独立开关 */
+.gg-scope-box { display: flex; align-items: center; gap: 6px; flex: none; }
+/* 单 ref 精选时整组淡化（ref 优先于范围；下拉换选即退出精选） */
+.gg-scope-box.inactive { opacity: .55; }
+.gg-scope-sel { flex: none; max-width: 140px; }
+.gg-remote-check {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; color: var(--vscode-foreground); white-space: nowrap; cursor: pointer; user-select: none;
 }
-.gg-scope-btn + .gg-scope-btn { border-left: 1px solid var(--vscode-dropdown-border, #666); }
-.gg-scope-btn.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-/* #92 第 4 段「纯提交」：视图开关（非范围单选）——双线区隔 + 默认弱化色，on 时随 .on 恢复 */
-.gg-scope-btn.pure { border-left: 3px double var(--vscode-dropdown-border, #666); color: var(--vscode-descriptionForeground); }
-.gg-scope-btn.pure.on { color: var(--vscode-button-foreground); }
+.gg-remote-check input { margin: 0; accent-color: var(--vscode-button-background); cursor: pointer; }
+/* #92「纯提交」：独立视图开关按钮（与范围/远程正交）——双线区隔视觉 + 默认弱化色，on 时恢复 */
+.gg-scope-btn.pure {
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--vscode-dropdown-border, #666); border-left: 3px double var(--vscode-dropdown-border, #666);
+  border-radius: 5px; padding: 3px 9px;
+  background: transparent; color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap;
+}
+.gg-scope-btn.pure.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 
 /* 侧栏分支小标（Issue #24）：未推送 / 已有本地 */
 .gg-side-flag {
@@ -1023,10 +1059,11 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
 .gg-bp-row .gg-side-flag { margin-left: 8px; }
 .gg-bp-row .gg-bp-sub { margin-left: 8px; }
 
-/* C3（#22）：窄视口工具栏紧凑——视图切换收为纯图标（悬停有全名 title）、分段钮缩边距 */
+/* C3（#22）：窄视口工具栏紧凑——视图切换收为纯图标（悬停有全名 title）、远程 Checkbox 收纯勾选框 */
 .gg-tb-narrow .gg-viewseg-btn span:not(.gg-viewseg-badge) { display: none; }
 .gg-tb-narrow .gg-viewseg-btn { padding: 3px 8px; }
-.gg-tb-narrow .gg-scope-btn { padding: 3px 6px; }
+.gg-tb-narrow .gg-remote-lbl { display: none; }
+.gg-tb-narrow .gg-scope-btn.pure { padding: 3px 6px; }
 .gg-bp-inline { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .gg-bp-inline.hidden { display: none; }
 .gg-bp-inline-label { flex: none; font-size: 12px; }

@@ -43,15 +43,27 @@ const app: App = {
   },
   setFilter(ref) {
     if (S.state) S.state.filterRef = ref;
-    // 范围档随请求透传（Issue #24）：宿主侧 ref 非空时忽略 scopeMode
-    void rpc('setFilter', { ref, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, ...S.logFilter }).catch(showErr);
+    // 范围档随请求透传（Issue #24）：宿主侧 ref 非空时忽略 scopeMode/includeRemote
+    void rpc('setFilter', { ref, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, includeRemote: S.state?.includeRemote ?? S.config.graphShowRemote, ...S.logFilter }).catch(showErr);
   },
   setScope(mode) {
     if (S.state) {
       S.state.scopeMode = mode;
-      S.state.filterRef = null;   // 切范围即退出单 ref 精选（"全部/本地/当前"与具体 ref 互斥）
+      S.state.filterRef = null;   // 切范围即退出单 ref 精选（范围与具体 ref 互斥）
     }
-    void rpc('setFilter', { ref: null, scopeMode: mode, ...S.logFilter }).catch(showErr);
+    void rpc('setFilter', { ref: null, scopeMode: mode, includeRemote: S.state?.includeRemote ?? S.config.graphShowRemote, ...S.logFilter }).catch(showErr);
+  },
+  setRemoteVisible(v) {
+    if (S.state) S.state.includeRemote = v;   // ref 精选优先于范围：此处不清 ref，退出精选后即生效
+    void rpc('setFilter', { ref: S.state?.filterRef ?? null, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, includeRemote: v, ...S.logFilter }).catch(showErr);
+  },
+  setScopeRemote(mode, remote) {
+    if (S.state) {
+      S.state.scopeMode = mode;
+      S.state.includeRemote = remote;
+      S.state.filterRef = null;
+    }
+    void rpc('setFilter', { ref: null, scopeMode: mode, includeRemote: remote, ...S.logFilter }).catch(showErr);
   },
   setLogFilter(f) {
     const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,7 +73,7 @@ const app: App = {
       until: DATE.test(f.until) ? f.until : '',
       noMerges: f.noMerges ?? S.logFilter.noMerges,
     };
-    void rpc('setFilter', { ref: S.state?.filterRef ?? null, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, ...S.logFilter }).catch(showErr);
+    void rpc('setFilter', { ref: S.state?.filterRef ?? null, scopeMode: S.state?.scopeMode ?? S.config.graphBranchScope, includeRemote: S.state?.includeRemote ?? S.config.graphShowRemote, ...S.logFilter }).catch(showErr);
   },
   selectCommit(sha) {
     S.selectedSha = sha;
@@ -235,6 +247,20 @@ const app: App = {
   },
   openFileAt(sha, path) {
     void rpc('ui:openFileAt', { sha, path }).catch(showErr);
+  },
+  // Issue #124：先开工作区文件本体（普通可编辑标签，语言功能完整）；宿主报不存在（历史提交中新增、
+  // 后来被删/改名的文件）则回退——文本文件回退该提交版本的只读快照（内容即本次新增的内容，与文件页
+  // 双击回退 #60 同一思路），二进制文件没有可读的文本快照，回退差异编辑器。请求超时不是「文件不存在」，
+  // 不回退（否则文件本体迟到打开时会与回退目标双开）
+  openFileOrAt(sha, path, fallback = 'snapshot') {
+    void rpc('ui:openFile', { path })
+      .catch(e => {
+        if (/request timeout/i.test(String((e as Error)?.message))) throw e;
+        return fallback === 'diff'
+          ? rpc('ui:openDiffEditor', { sha, path, worktree: false })
+          : rpc('ui:openFileAt', { sha, path });
+      })
+      .catch(showErr);
   },
   revealInFM(path) {
     void rpc('ui:revealInFM', { path }).catch(showErr);
@@ -480,6 +506,9 @@ const app: App = {
   },
   projectOpen(id, newWindow) {
     void rpc('projects.open', { id, newWindow }).catch(showErr);
+  },
+  projectReorder(ids) {
+    void rpc('projects.reorder', { ids }).catch(showErr);
   },
   // ---------- 文件历史页（v0.14） ----------
   filesNavigate(dir, opts) {
@@ -1048,6 +1077,14 @@ window.addEventListener('message', e => {
       toolbar.update();
       commitBar.autoHidePushq();   // 已无待推送（如从其他入口推送完成）→ 推送询问条让位
       toolbar.syncFilterInputs(S.logFilter);
+      // 详情面板远端状态随刷新同步（v0.40，Issue #123）：按详情自己的提交在列表里找最新 pushed 标志——
+      // 否则推送/拉取后列表已更新，已打开的详情仍停在旧的「未推送」（v0.39 遗留）。用详情的 sha 而非
+      // S.selectedSha 比对：详情请求在途或失败时两者指向不同提交，按选中项会把别的提交的状态写进来
+      const openDetail = S.detail;
+      if (openDetail) {
+        const cur = st.commits.find(c => c.sha === openDetail.sha);
+        if (cur && cur.pushed !== undefined && cur.pushed !== openDetail.pushed) openDetail.pushed = cur.pushed;
+      }
       detail.update();
       // 刷新后选中仍在但详情缺失（如请求曾被刷新打断）：自动补拉
       if (S.selectedSha && !S.detailLoading && S.detail?.sha !== S.selectedSha) {

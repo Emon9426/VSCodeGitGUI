@@ -1,6 +1,7 @@
 /**
  * 详情面板（设计方案 4.5）：概要 + 变更文件 + 内联 diff。
- * 双击文件打开 VS Code 内置差异编辑器；右键文件提供打开/定位/复制。
+ * 双击文件（v0.40，Issue #124）：新增文件（A/C）直接打开文件本体，其余状态打开 VS Code 内置差异编辑器；
+ * 右键文件提供打开/定位/复制。
  * 文件列表支持 Ctrl/Shift 多选，一次在 VS Code 中打开多个文件（v0.11）；
  * 面板高度以百分比（vh）记忆——不同尺寸屏幕按相对高度恢复（v0.11）。
  */
@@ -10,6 +11,7 @@ import { el, clearChildren, formatTime, baseOf, groupPaths } from '../util';
 import { rpc } from '../rpc';
 import { renderDiff } from '../diff/render';
 import { setIcon } from '../icons';
+import { opensAsFile } from './fileOpen';
 import { showContextMenu, type MenuItem } from './overlays';
 
 export interface DetailPanel {
@@ -171,6 +173,15 @@ export function createDetailPanel(app: App): DetailPanel {
       summary.appendChild(r);
     };
     row(S.t('shaLabel'), d.sha, true);
+    // 远端推送状态（v0.39）：undefined（无远端/未知）不显示该行
+    if (d.pushed !== undefined) {
+      const r = el('div', 'gg-sum-row');
+      r.appendChild(el('span', 'gg-sum-label', S.t('pushStateLabel')));
+      const v = el('span', `gg-sum-value ${d.pushed ? 'push-ok' : 'push-pending'}`, d.pushed ? S.t('pushStatePushed') : S.t('pushStateUnpushed'));
+      v.title = d.pushed ? S.t('pushStatePushedTip') : S.t('pushStateUnpushedTip');
+      r.appendChild(v);
+      summary.appendChild(r);
+    }
     row(S.t('author'), `${d.author.name} <${d.author.email}>`);
     row(S.t('authorDate'), ft(d.author.date));
     row(S.t('committer'), `${d.committer.name} <${d.committer.email}>`);
@@ -271,7 +282,13 @@ export function createDetailPanel(app: App): DetailPanel {
       filesOpenBtn.title = S.t('openSelectedFiles', { n: String(Math.max(1, selectedPaths().length)) });
     });
     row.addEventListener('dblclick', () => {
-      if (S.detail) app.openDiffEditor(S.detail.sha, f.path);
+      const sha = S.detail?.sha;
+      if (!sha) return;
+      // Issue #124：新增文件没有「修改前」可比——直接打开文件本体（工作区已无此文件时回退：文本文件
+      // 回退该提交版本的只读快照，二进制文件没有文本快照、回退差异编辑器）；其余状态（M/T/R/D）保持
+      // 差异编辑器（已删除文件无「文件」可开，左侧即被删内容）
+      if (opensAsFile(f.status)) app.openFileOrAt(sha, f.path, f.additions === undefined ? 'diff' : 'snapshot');
+      else app.openDiffEditor(sha, f.path);
     });
     row.addEventListener('contextmenu', e => {
       e.preventDefault();

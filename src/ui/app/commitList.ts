@@ -8,6 +8,7 @@ import { S, type App } from '../state';
 import { el, formatTime } from '../util';
 import { GraphCanvas } from './graphCanvas';
 import { chipModels } from './chips';
+import { pushBoundaryRow, pushChipAt } from './pushMark';
 import { showContextMenu, tagDialog } from './overlays';
 
 export interface CommitList {
@@ -247,13 +248,17 @@ export function createCommitList(app: App): CommitList {
     (row as any)._idx = idx;
     row.dataset.sha = c.sha;
     row.classList.toggle('selected', c.sha === S.selectedSha);
+    // Issue #123：未推送行淡橙底色（连成未推送区）；顶部连续未推送区的末行加推送边界（行底虚线）
+    const boundary = pushBoundary();
+    row.classList.toggle('unpushed', c.pushed === false);
+    row.classList.toggle('push-boundary', c.pushed === false && idx === boundary);
     const cells = row.children;
     const msg = cells[1] as HTMLElement;
     msg.textContent = '';
     const subject = el('span', 'gg-subject', c.subject);
     subject.title = c.subject;   // #45：窄列截断时悬停看全文
     msg.appendChild(subject);
-    for (const m of buildChips(c)) {
+    for (const m of buildChips(c, idx)) {
       const chip = el('span', m.cls);
       // #53：文本包一层块级 span——chip 是 inline-flex，裸文本成为匿名 flex item，
       // text-overflow:ellipsis 对 flex 容器不生效（长 ref 名被 overflow:hidden 硬剪无省略号）
@@ -279,12 +284,32 @@ export function createCommitList(app: App): CommitList {
     return set;
   }
 
-  function buildChips(c: Commit) {
-    return chipModels(c, {
+  /** 推送边界行缓存（Issue #123）：按 S.commits 数组身份 + 长度失效——repoState 整体换数组即重算；
+   *  commitsAppend 在尾部原地追加（数组身份不变）也会改变顶部连续区：已加载的整页都未推送且还有
+   *  下一页时，追加的未推送提交会并入该区、边界随之下移（代码评审发现，按身份缓存会返回过期边界） */
+  let boundaryCache: { commits: Commit[]; len: number; row: number } | undefined;
+  function pushBoundary(): number {
+    const cached = boundaryCache;
+    if (cached && cached.commits === S.commits && cached.len === S.commits.length) return cached.row;
+    const row = pushBoundaryRow(S.commits);
+    boundaryCache = { commits: S.commits, len: S.commits.length, row };
+    return row;
+  }
+
+  function buildChips(c: Commit, idx: number) {
+    const out = chipModels(c, {
       showRemoteChips: S.config.showRemoteChips,
       maxTagChips: S.config.maxTagChips,
       localNames: localNames(),
     });
+    // 未推送徽标置顶：边界行「↑ 以上未推送」（顶部连续未推送区的末行）或区外零散行的「未推送」；
+    // 已推送/未知/区内其余行不挂（Issue #123 范围样式，v0.39 逐行徽标的收敛）
+    const pc = pushChipAt(c, idx, pushBoundary(), {
+      chip: S.t('unpushedChip'), chipTip: S.t('unpushedChipTip'),
+      above: S.t('unpushedAboveChip'), aboveTip: S.t('unpushedAboveChipTip'),
+    });
+    if (pc) out.unshift(pc);
+    return out;
   }
 
   function commitMenu(c: Commit, x: number, y: number): void {
@@ -420,7 +445,14 @@ export function createCommitList(app: App): CommitList {
     el: wrap,
     reset() { scroll.scrollTop = 0; loadingMore = false; scanPending = false; invalidateRows(); refreshCommon(); },
     refresh() { loadingMore = false; scanPending = false; invalidateRows(); refreshCommon(); },
-    appended() { loadingMore = false; scanPending = false; refreshCommon(); },
+    appended() {
+      loadingMore = false; scanPending = false;
+      // 追加页延长了顶部连续未推送区时边界行下移：旧行的虚线与徽标必须重填，否则残留旧边界、
+      // 新追加的行又退回逐行徽标（行池只在 _idx 变化时重填，须显式失效）
+      const before = boundaryCache && boundaryCache.commits === S.commits ? boundaryCache.row : undefined;
+      if (before !== undefined && pushBoundary() !== before) invalidateRows();
+      refreshCommon();
+    },
     selectionChanged() {
       for (const row of pool) {
         row.classList.toggle('selected', row.dataset.sha === S.selectedSha);

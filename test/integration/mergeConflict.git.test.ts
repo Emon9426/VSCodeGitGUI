@@ -55,7 +55,7 @@ describe.skipIf(!enabled)('冲突解决全链路（文本/二进制/万行，Iss
     process.env.GIT_AUTHOR_EMAIL = 'z@x.y';
     process.env.GIT_COMMITTER_NAME = '张三';
     process.env.GIT_COMMITTER_EMAIL = 'z@x.y';
-    const run = async (args: string[]) => { await exec.exec(root, args); };
+    const run = async (args: string[]) => { await exec.run(root, args); };
 
     await run(['init', '-b', 'main']);
     await run(['config', 'core.autocrlf', 'false']);   // 字节级断言：关掉本机全局 CRLF 转换
@@ -152,7 +152,7 @@ describe.skipIf(!enabled)('冲突解决全链路（文本/二进制/万行，Iss
     expect((await svc.workingCopyOf(root)).conflicts).toHaveLength(0);
     expect(fs.readFileSync(path.join(root, 'text.md'), 'utf8')).toContain('hello FEATURE');
 
-    await exec.exec(root, ['commit', '--no-edit']);
+    await exec.run(root, ['commit', '--no-edit']);
     const wc = await svc.workingCopyOf(root);
     expect(wc.mergeActive).toBe(false);
     expect(wc.dirtyCount).toBe(0);
@@ -180,7 +180,7 @@ describe.skipIf(!enabled)('冲突解决全链路（文本/二进制/万行，Iss
     exec = new GitExecutor('git');
     svc = new GitService(exec);
     runner = new OpRunner(exec);
-    const run = async (args: string[]) => { await exec.exec(root, args); };
+    const run = async (args: string[]) => { await exec.run(root, args); };
 
     await run(['init', '-b', 'main']);
     await run(['config', 'core.autocrlf', 'false']);

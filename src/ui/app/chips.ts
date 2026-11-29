@@ -20,6 +20,8 @@ export function remoteHasLocal(name: string, localNames: Set<string> | undefined
   return i > 0 && localNames.has(name.slice(i + 1));
 }
 
+// 未推送徽标模型（v0.39 pushChip）已迁至 pushMark.ts（v0.40，Issue #123 范围样式：逐行/边界两种形态）
+
 export function chipModels(
   c: Commit,
   opts: { showRemoteChips: boolean; maxTagChips: number; localNames?: Set<string> },

@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Commit, CommitDetail, DiffPayload, FileChange, FileEntry, LogFilter, PullSummaryEntry, RepoState, DiffLine, DiffHunk } from '../common/models';
 import { GitError, type GitExecutor } from './executor';
+import { applyPushFlags, unpushedShasOf } from './pushState';
 import {
   LOG_FORMAT, SUMMARY_FORMAT, EACH_REF_FORMAT, parseLog, parseSummaryLog, parseForEachRef, parseFiles, parseStatus, parseStatusZ,
   parseUnifiedDiff, countDiffLines, buildRefTree, scopeStartRefs, type RawRef, type StatusInfo,
@@ -101,26 +102,26 @@ export class GitService {
   constructor(private readonly exec: GitExecutor) {}
 
   async refsOf(root: string): Promise<RawRef[]> {
-    const r = await this.exec.exec(root, [
+    const r = await this.exec.run(root, [
       'for-each-ref', `--format=${EACH_REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags',
     ]);
     return parseForEachRef(r.stdout);
   }
 
   async statusOf(root: string): Promise<StatusInfo> {
-    const r = await this.exec.exec(root, ['status', '--porcelain=v1', '-b']);
+    const r = await this.exec.run(root, ['status', '--porcelain=v1', '-b']);
     return parseStatus(r.stdout);
   }
 
   /** 一次 status 同时产出分支信息 + 文件矩阵（v0.7.2：替代 -b / -z 各跑一次） */
   async statusFullOf(root: string): Promise<{ info: StatusInfo; entries: FileEntry[]; merging: boolean }> {
-    const r = await this.exec.exec(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']);
+    const r = await this.exec.run(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']);
     return parseStatusZ(r.stdout);
   }
 
   async headShaOf(root: string): Promise<string | null> {
     try {
-      const r = await this.exec.exec(root, ['rev-parse', 'HEAD']);
+      const r = await this.exec.run(root, ['rev-parse', 'HEAD']);
       return r.stdout.trim() || null;
     } catch {
       return null;   // 空仓库
@@ -128,7 +129,7 @@ export class GitService {
   }
 
   async remotesOf(root: string): Promise<string[]> {
-    const r = await this.exec.exec(root, ['remote']);
+    const r = await this.exec.run(root, ['remote']);
     return r.stdout.split('\n').map(s => s.trim()).filter(Boolean);
   }
 
@@ -162,11 +163,18 @@ export class GitService {
       // 等号形式：值整体作为选项参数（execFile 无 shell，无注入面）；多个 --author 为或关系
       if (name) args.push('--author=' + name);
     }
+    // 未推送集合（v0.39）与 log 并行起跑：有远程跟踪分支才值得多跑一次 rev-list；
+    // 失败（如空仓库 rev-list HEAD 报错）按未知处理，不打标志
+    const unpushedP = ctx && ctx.remoteBranches.size > 0 ? unpushedShasOf(this.exec, root) : null;
     try {
-      const r = await this.exec.exec(root, args, { timeoutMs: 60_000 });
+      const r = await this.exec.run(root, args, { timeoutMs: 60_000 });
       const page = parseLog(r.stdout, ctx ?? {});
       const win = authorDateWindow(filter.since, filter.until);
       const commits = win ? page.filter(c => win.contains(c)) : page;
+      if (unpushedP) {
+        const set = await unpushedP;
+        if (set) applyPushFlags(commits, set);
+      }
       return { commits, hasMore: page.length === limit, scanned: scanOffset + page.length };
     } catch (e) {
       if (e instanceof GitError && /does not have any commits yet|ambiguous argument/i.test(e.message)) {
@@ -209,6 +217,7 @@ export class GitService {
       status: { dirtyCount: status.info.dirtyCount },
       filterRef: filter.ref,
       scopeMode: filter.scopeMode ?? 'all',
+      includeRemote: filter.includeRemote ?? true,
       logFilter: { authors: filter.authors, since: filter.since, until: filter.until, noMerges: filter.noMerges },
       commits,
       commitsLoaded: commits.length,
@@ -224,8 +233,8 @@ export class GitService {
     // 注意：diff-tree 对 merge 默认无输出且 --first-parent 不展开，须显式给出第一父
     const target = commit.parents.length >= 2 ? [commit.parents[0], sha] : ['--root', sha];
     const [ns, num] = await Promise.all([
-      this.exec.exec(root, ['diff-tree', '--no-commit-id', '-r', '-M', '--name-status', ...target]),
-      this.exec.exec(root, ['diff-tree', '--no-commit-id', '-r', '-M', '--numstat', ...target]),
+      this.exec.run(root, ['diff-tree', '--no-commit-id', '-r', '-M', '--name-status', ...target]),
+      this.exec.run(root, ['diff-tree', '--no-commit-id', '-r', '-M', '--numstat', ...target]),
     ]);
     const files: FileChange[] = parseFiles(ns.stdout, num.stdout);
     return { ...commit, files, filesTruncated: false };
@@ -242,8 +251,8 @@ export class GitService {
       mode === 'worktree' ? [sha]
         : [baseRef ?? EMPTY_TREE, sha];
     const [num, r] = await Promise.all([
-      this.exec.exec(root, ['diff', '--numstat', '-M', ...refs, '--', path]),
-      this.exec.exec(root, ['diff', '--unified=3', '--no-color', '-M', ...refs, '--', path]),
+      this.exec.run(root, ['diff', '--numstat', '-M', ...refs, '--', path]),
+      this.exec.run(root, ['diff', '--unified=3', '--no-color', '-M', ...refs, '--', path]),
     ]);
     const first = num.stdout.split('\n').find(Boolean);
     if (first && first.split('\t')[0] === '-') return { kind: 'binary' };
@@ -255,7 +264,7 @@ export class GitService {
   }
 
   private async firstParentOf(root: string, sha: string): Promise<string | null> {
-    const r = await this.exec.exec(root, ['rev-list', '--parents', '-n', '1', sha]);
+    const r = await this.exec.run(root, ['rev-list', '--parents', '-n', '1', sha]);
     const parts = r.stdout.trim().split(/\s+/).filter(Boolean);
     return parts.length > 1 ? parts[1] : null;
   }
@@ -263,7 +272,7 @@ export class GitService {
   /** 历史版本文件内容（diffProvider / 只读打开） */
   async contentAt(root: string, ref: string, path: string): Promise<string> {
     try {
-      const r = await this.exec.exec(root, ['show', `${ref}:${path}`]);
+      const r = await this.exec.run(root, ['show', `${ref}:${path}`]);
       return r.stdout;
     } catch {
       return '';   // 该版本不存在此文件（新增/删除侧）
@@ -368,7 +377,7 @@ export class GitService {
 
   private async fillNumstat(root: string, entries: FileEntry[], cached: boolean): Promise<void> {
     if (!entries.length) return;
-    const r = await this.exec.exec(root, cached ? ['diff', '--cached', '--numstat', '-M'] : ['diff', '--numstat', '-M']);
+    const r = await this.exec.run(root, cached ? ['diff', '--cached', '--numstat', '-M'] : ['diff', '--numstat', '-M']);
     const map = new Map<string, [number | undefined, number | undefined]>();
     for (const line of r.stdout.split('\n')) {
       if (!line.trim()) continue;
@@ -386,7 +395,7 @@ export class GitService {
   /** HEAD 提交概要（空状态 / amend 载入） */
   async headCommitOf(root: string): Promise<{ shortSha: string; subject: string; body: string; date: string } | null> {
     try {
-      const r = await this.exec.exec(root, ['log', '-1', '--pretty=format:%h%x00%s%x00%b%x00%ad', '--date=iso-strict']);
+      const r = await this.exec.run(root, ['log', '-1', '--pretty=format:%h%x00%s%x00%b%x00%ad', '--date=iso-strict']);
       const f = r.stdout.split('\0');
       if (f.length < 4 || !f[0]) return null;
       return { shortSha: f[0], subject: f[1], body: f[2].replace(/\n+$/, ''), date: f[3] };
@@ -424,7 +433,7 @@ export class GitService {
   }
 
   /** 仓库全部作者（姓名去重，字母序）——作者多选下拉的候选来源 */
-  async authorsOf(root: string): Promise<string[]> {    const r = await this.exec.exec(root, ['log', '--all', '--format=%an'], { timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024 });
+  async authorsOf(root: string): Promise<string[]> {    const r = await this.exec.run(root, ['log', '--all', '--format=%an'], { timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024 });
     const names = new Set<string>();
     for (const line of r.stdout.split('\n')) {
       const n = line.trim();
@@ -546,11 +555,11 @@ export class GitService {
     const diffArgs = (cached: boolean) =>
       cached ? ['diff', '--cached', '--numstat', '-M'] : ['diff', '--numstat', '-M'];
     // numstat 上限 512KB：万级文件场景防巨量输出（行数仅供统计，截断无损）
-    let num = await this.exec.exec(root, diffArgs(true), { maxBytes: 512 * 1024 });
+    let num = await this.exec.run(root, diffArgs(true), { maxBytes: 512 * 1024 });
     let cached = true;
     if (!num.stdout.trim()) {
       // 暂存区为空：回退 HEAD↔工作副本 全部更改（§4.2「基于全部更改生成」）
-      num = await this.exec.exec(root, diffArgs(false), { maxBytes: 512 * 1024 });
+      num = await this.exec.run(root, diffArgs(false), { maxBytes: 512 * 1024 });
       cached = false;
     }
     const [recent, instructions] = await Promise.all([
@@ -570,7 +579,7 @@ export class GitService {
     // 文件多时收紧上下文（unified=1）并降拉取上限至 1MB——最终预算仅 24K 字符，
     // 4MB 全量 diff 在大改动下生成慢且白费（Windows 上 git diff 是主要耗时点）
     const unified = summaryLines.length > 60 ? 1 : 3;
-    const full = await this.exec.exec(root, cached
+    const full = await this.exec.run(root, cached
       ? ['diff', '--cached', `--unified=${unified}`, '-M']
       : ['diff', `--unified=${unified}`, '-M'], { maxBytes: 1024 * 1024 });
     const { text: stagedDiff, truncated } = truncateCachedDiff(full.stdout, stagedSummary);

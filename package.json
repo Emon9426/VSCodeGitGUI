@@ -2,7 +2,7 @@
   "name": "gitboard",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.35.1",
+  "version": "0.40.0",
   "publisher": "EmonZhang3438",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -21,7 +21,9 @@
     "SCM Providers",
     "Visualization"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
@@ -271,7 +273,17 @@
             "all",
             "current"
           ],
+          "enumDescriptions": [
+            "%cfg.graphBranchScope.local%",
+            "%cfg.graphBranchScope.all%",
+            "%cfg.graphBranchScope.current%"
+          ],
           "description": "%cfg.graphBranchScope%"
+        },
+        "gitboard.graphShowRemote": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.graphShowRemote%"
         },
         "gitboard.branchGroupByPrefix": {
           "type": "boolean",
