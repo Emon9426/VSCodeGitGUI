@@ -73,9 +73,10 @@ async function openGitBoard(page) {
   return false;
 }
 
-async function attachWebview(port) {
+/** 连接 webview 帧：地址只用文件头白名单校验过的模块级 PORT（纯数字），不接收外部传入的端口参数 */
+async function attachWebview() {
   for (let i = 0; i < 40; i++) {
-    const ts = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const ts = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
     for (const t of ts.filter(t => t.type === 'iframe' && t.webSocketDebuggerUrl)) {
       const ws = new WebSocket(t.webSocketDebuggerUrl, { perMessageDeflate: false });
       await new Promise(r => { ws.once('open', r); ws.once('error', r); });
@@ -111,7 +112,7 @@ const rowByName = (name) => `rows.find(x => (x.textContent || '').includes('${na
 (async () => {
   const { b, page } = await connectWebview(PORT);
   check('P1 打开 GitBoard 面板', await openGitBoard(page));
-  let gb = await attachWebview(PORT);
+  let gb = await attachWebview();
   if (!gb) { console.log('FAIL | P1 webview 帧未找到'); process.exit(1); }
   const E = gb.E;
 
@@ -179,7 +180,7 @@ const rowByName = (name) => `rows.find(x => (x.textContent || '').includes('${na
   const re = await connectWebview(PORT);
   check('P9 重连 renderer', true);
   await openGitBoard(re.page);
-  const gb2 = await attachWebview(PORT);
+  const gb2 = await attachWebview();
   if (!gb2) { console.log('FAIL | P9 重载后 webview 帧未找到'); process.exit(1); }
   const E2 = gb2.E;
   check('P9 重载后顺序仍 ZZ_B, ZZ_A（globalState 持久化）',

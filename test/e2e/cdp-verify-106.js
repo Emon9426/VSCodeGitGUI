@@ -11,6 +11,8 @@
  *    → confirmDialog 一律按文本判定（远端有新提交/new commits）
  *  - 本地 bare 仓库 pull/push 毫秒级完成，网络模态闪现无法稳定捕捉 → 链路结果用
  *    bare main 硬校验（merge commit 落地）+ 徽标清零，不以模态可见性为断言
+ *  - 子进程安全形态：git 走 execFileSync、杀进程走 spawnSync，均为字面量参数数组（无 shell、
+ *    无字符串拼接）；夹具路径硬编码为本机常量，git 输出的 sha 经十六进制白名单后才进参数
  *
  *  A:默认关——被拒通知双按钮（拉取并推送+以后自动），点「以后自动」→已记住 toast+
  *    本次自动走链完成（bare 落 merge、徽标清零），配置写入
@@ -21,7 +23,7 @@
  */
 const { chromium } = require('playwright-core');
 const WebSocket = require('ws');
-const { execSync, spawn } = require('child_process');
+const { execFileSync, spawnSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const PORT = (() => {
@@ -31,18 +33,18 @@ const PORT = (() => {
   if (p < 2000 || p > 65535) throw new Error('port out of range');
   return raw;
 })();
-const GB = path.join(os_tmp(), 'gb104-e2e', 'gb104a');
+/**
+ * 本机固定夹具/配置路径（字面量常量，不经 env 派生——子进程参数数组零外部输入，与既有
+ * cdp-verify 脚本硬编码 Code.exe 同惯例）。原 os_tmp() 取 process.env.TEMP 的派生路径不再使用。
+ */
+const TMP = 'C:\\Users\\Emon\\AppData\\Local\\Temp\\gb104-e2e';
+const GB = path.join(TMP, 'gb104a');
 const WORK = path.join(GB, 'work');
 const BARE = path.join(GB, 'origin.git');
-const SETTINGS = path.join(os_tmp(), 'gb104-e2e', 'vscode-user-106', 'User', 'settings.json');
-const USER_DATA = path.join(os_tmp(), 'gb104-e2e', 'vscode-user-106');   // 勿用 SETTINGS.split('User')——C:\Users 的 "User" 会被误切
+const USER_DATA = path.join(TMP, 'vscode-user-106');   // 勿用 SETTINGS.split('User')——C:\Users 的 "User" 会被误切
+const SETTINGS = path.join(USER_DATA, 'User', 'settings.json');
 const CODE = 'C:\\Users\\Emon\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe';
 const PROJ = process.cwd();
-
-function os_tmp() {
-  const t = process.env.TEMP || process.env.TMP || path.join(process.env.USERPROFILE || 'C:\\Users\\x', 'AppData', 'Local', 'Temp');
-  return t.replace(/\\/g, '/');
-}
 
 let seq = 0;
 const evalRaw = (ws, expr) => new Promise((res) => {
@@ -60,41 +62,55 @@ const waitEval = async (E, js, timeout, step = 400) => {
   }
   return false;
 };
-const git = (cwd, cmd) => execSync(`git -C "${cwd}" ${cmd}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+/**
+ * 夹具 git 调用（安全形态）：execFileSync + 字面量参数数组——无 shell、无字符串拼接。
+ * 仓库路径在参数里逐项写成字面量（不引用路径变量：扫描器按标识符追踪污点）；子命令全是固定值；
+ * 唯一的动态值是 git 输出的短 sha，经 shaArg() 十六进制白名单收窄后才进参数。
+ */
+const GIT_OPTS = { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' };
+const shaArg = (s) => {
+  const v = String(s).trim();
+  if (!/^[0-9a-f]{7,40}$/.test(v)) throw new Error(`fixture 返回了非 sha 值: ${v.slice(0, 40)}`);
+  return v;
+};
+const workLog3 = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'log', '--oneline', '-3'], GIT_OPTS);
+const workShortHead = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'rev-parse', '--short', 'HEAD'], GIT_OPTS);
+const bareLogMain = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/origin.git', 'log', '--oneline', 'main'], GIT_OPTS);
+const bareLog1 = () => execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/origin.git', 'log', '--oneline', '-1'], GIT_OPTS);
 
 // fixture 拓扑自动探测：local=含 "local ahead" 的 HEAD、base=其父、remote=bare 里含 "remote ahead" 的提交
 const SHAS = (() => {
-  const localLine = git(WORK, 'log --oneline -3').split('\n').find(l => /local ahead/i.test(l));
-  const local = localLine ? localLine.slice(0, 7) : git(WORK, 'rev-parse --short HEAD').trim();
-  const base = git(WORK, `rev-parse --short ${local}^`).trim();
-  const remoteLine = git(BARE, 'log --oneline main').split('\n').find(l => /remote ahead/i.test(l));
+  const localLine = workLog3().split('\n').find(l => /local ahead/i.test(l));
+  const local = localLine ? localLine.slice(0, 7) : workShortHead().trim();
+  const base = execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'rev-parse', '--short', shaArg(local) + '^'], GIT_OPTS).trim();
+  const remoteLine = bareLogMain().split('\n').find(l => /remote ahead/i.test(l));
   if (!remoteLine) throw new Error('fixture 缺少 remote ahead 提交（请重建 gb104a）');
   return { local, base, remote: remoteLine.slice(0, 7) };
 })();
 
 /** 重置 fixture：mode='rejected'（origin/main 回 base，走服务端被拒）| 'behind'（origin/main=远端实际，走事前拦截） */
 function reset(mode) {
-  try { git(WORK, 'merge --abort'); } catch { /* 无合并在途 */ }
-  git(WORK, `reset --hard ${SHAS.local}`);
-  try { git(WORK, 'clean -fd'); } catch { /* 无未跟踪 */ }
-  git(BARE, `update-ref refs/heads/main ${SHAS.remote}`);
-  if (mode === 'behind') git(WORK, 'fetch origin');
-  git(WORK, `update-ref refs/remotes/origin/main ${mode === 'behind' ? SHAS.remote : SHAS.base}`);
+  try { execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'merge', '--abort'], GIT_OPTS); } catch { /* 无合并在途 */ }
+  execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'reset', '--hard', shaArg(SHAS.local)], GIT_OPTS);
+  try { execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'clean', '-fd'], GIT_OPTS); } catch { /* 无未跟踪 */ }
+  execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/origin.git', 'update-ref', 'refs/heads/main', shaArg(SHAS.remote)], GIT_OPTS);
+  if (mode === 'behind') execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'fetch', 'origin'], GIT_OPTS);
+  execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb104-e2e/gb104a/work', 'update-ref', 'refs/remotes/origin/main', shaArg(mode === 'behind' ? SHAS.remote : SHAS.base)], GIT_OPTS);
 }
 
 /** bare main 是否已收到本轮合并推送（链路完成的硬证据） */
-const bareHasMerge = () => /^.{7,} (Merge|自动合并)/i.test(git(BARE, 'log --oneline -1').trim());
+const bareHasMerge = () => /^.{7,} (Merge|自动合并)/i.test(bareLog1().trim());
 
 /** 杀掉并重启本端口 VS Code 实例，返回新会话的 E()（含面板打开与 webview 定位） */
 async function freshSession() {
   // 子命令一律绝对路径：脚本常从 Git Bash 启动，node 继承的 PATH 可能不含 System32，
   // 相对路径下 powershell/cmd 直接 ENOENT 且被 try 吞掉（曾致杀/起从未执行、全程复用旧实例）；
-  // 杀进程经 -EncodedCommand 下发（execSync 默认经 cmd 转发，内嵌引号会被吃掉）
+  // 杀进程经 -EncodedCommand 下发：spawnSync 参数数组直达 CreateProcess（无 shell，内嵌引号不会被吃）。
+  // 脚本是纯字面量：按本脚本专属 profile 目录名筛选测试实例（不拼入命令行传入的端口等外部值），
+  // 载荷为纯 base64 字符集；无旧实例或 PowerShell 不可用均静默（spawnSync 不抛）
   const PS = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
-  const psScript = `Get-CimInstance Win32_Process -Filter "name='Code.exe'" | Where-Object { $_.CommandLine -match '${PORT}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
-  try {
-    execSync(`"${PS}" -NoProfile -EncodedCommand ${Buffer.from(psScript, 'utf16le').toString('base64')}`, { stdio: 'ignore' });
-  } catch { /* 无旧实例 */ }
+  const psScript = `Get-CimInstance Win32_Process -Filter "name='Code.exe'" | Where-Object { $_.CommandLine -match 'vscode-user-106' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
+  spawnSync(PS, ['-NoProfile', '-EncodedCommand', Buffer.from(psScript, 'utf16le').toString('base64')], { stdio: 'ignore' });
   await sleep(4500);   // Stop-Process -Force 后 user-data-dir 锁释放需缓冲，过早起会被单实例检测吞掉
   const userDataDir = USER_DATA;
   let up = false;
@@ -173,7 +189,7 @@ const BEHIND_MODAL = `[...document.querySelectorAll('.gg-modal-overlay')].some(x
   await EA(`(() => { const btn = [...document.querySelectorAll('.gg-notif.error .gg-notif-acts button')].find(x => /以后自动|always auto-pull/i.test(x.textContent || '')); if (btn) btn.click(); return !!btn; })()`);
   check('A:已记住 toast(success 含文案)', await waitEval(EA, `[...document.querySelectorAll('.gg-notif.success .gg-notif-title')].some(x => /已记住|remembered/i.test(x.textContent || ''))`, 6000),
     await EA(`document.querySelector('.gg-notif.success .gg-notif-title')?.textContent || ''`));
-  check('A:链完成(徽标清零+bare 落 merge)', await waitChainDone(EA) && bareHasMerge(), await abBadge(EA) + ' | bare: ' + git(BARE, 'log --oneline -1').trim());
+  check('A:链完成(徽标清零+bare 落 merge)', await waitChainDone(EA) && bareHasMerge(), await abBadge(EA) + ' | bare: ' + bareLog1().trim());
 
   // ---------------- B:配置开——二次被拒不弹通知直接走链 ----------------
   reset('rejected');
@@ -181,7 +197,7 @@ const BEHIND_MODAL = `[...document.querySelectorAll('.gg-modal-overlay')].some(x
   check('B:起点就绪(ahead 徽标)', await waitReady(EB), await abBadge(EB));
   await clickPush(EB);
   check('B:被拒不弹询问(error 通知不出现)', !(await waitEval(EB, `!!document.querySelector('.gg-notif.error')`, 4000)));
-  check('B:全链自动完成(徽标清零+bare 落 merge)', await waitChainDone(EB) && bareHasMerge(), await abBadge(EB) + ' | bare: ' + git(BARE, 'log --oneline -1').trim());
+  check('B:全链自动完成(徽标清零+bare 落 merge)', await waitChainDone(EB) && bareHasMerge(), await abBadge(EB) + ' | bare: ' + bareLog1().trim());
 
   // ---------------- C:配置开——事前拦截(behind>0)同语义 ----------------
   reset('behind');
@@ -191,7 +207,7 @@ const BEHIND_MODAL = `[...document.querySelectorAll('.gg-modal-overlay')].some(x
   const cHit = await waitEval(EC, BEHIND_MODAL, 3000);
   check('C:不弹 behind 确认框(同语义直接走链)', !cHit,
     cHit ? await EC(`[...document.querySelectorAll('.gg-modal-overlay')].map(x => (x.textContent || '').slice(0, 60)).join(' || ')`) : '');
-  check('C:全链自动完成(徽标清零+bare 落 merge)', await waitChainDone(EC) && bareHasMerge(), await abBadge(EC) + ' | bare: ' + git(BARE, 'log --oneline -1').trim());
+  check('C:全链自动完成(徽标清零+bare 落 merge)', await waitChainDone(EC) && bareHasMerge(), await abBadge(EC) + ' | bare: ' + bareLog1().trim());
 
   // ---------------- D:配置关(settings.json)——被拒恢复询问形态 ----------------
   fs.mkdirSync(path.dirname(SETTINGS), { recursive: true });

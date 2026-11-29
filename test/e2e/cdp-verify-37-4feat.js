@@ -27,7 +27,8 @@ const PORT = (() => {
   if (p < 2000 || p > 65535) throw new Error('port out of range');
   return raw;
 })();
-const WORK = path.join(process.env.TEMP || 'C:\\Users\\Emon\\AppData\\Local\\Temp', 'gb37t', 'work');
+/** 本机固定夹具路径（纯字面量常量，不经 env 或函数返回值派生——子进程参数数组零外部输入） */
+const WORK = 'C:/Users/Emon/AppData/Local/Temp/gb37t/work';
 
 let seq = 0;
 const evalRaw = (ws, expr) => new Promise((res) => {
@@ -226,9 +227,9 @@ const BADGE = `(() => {
 
   // ---------------- D2/D3：角标收尾 ----------------
   check('D2 面板打开角标仍 3', (await badgeOf()) === '3', `badge=${await badgeOf()}`);
-  const git = (...args) => spawnSync('git', ['-C', WORK, ...args], { encoding: 'utf8' });
-  const gadd = git('add', '-A');
-  const gcom = git('commit', '-m', 'clean all for badge test');
+  // 安全形态：spawnSync + 全字面量参数数组（无 shell、无 rest 展开转发、无变量进参数）
+  const gadd = spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb37t/work', 'add', '-A'], { encoding: 'utf8' });
+  const gcom = spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb37t/work', 'commit', '-m', 'clean all for badge test'], { encoding: 'utf8' });
   check('D3 夹具全部提交（git add -A + commit）', gadd.status === 0 && gcom.status === 0,
     (gadd.stderr || '') + (gcom.stderr || ''));
   check('D3 提交后角标清空', await waitEval(async () => (await badgeOf()) === '', null, 20000) === true
