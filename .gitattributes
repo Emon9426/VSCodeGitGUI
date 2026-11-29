@@ -1,3 +1,6 @@
 # shell 脚本必须保持 LF：工作区的 core.autocrlf=true 会把它检出成 CRLF，
 # Git Bash 能容忍，换到 WSL / 其它 bash 就会直接报错（无人值守流程的入口脚本是 scripts/issue-flow.sh）
 *.sh text eol=lf
+
+# ZCode 工作流定义同样保持 LF：宿主逐字解析文件头的参数块，CRLF 检出时最后一行的回车符会留在默认值里
+*.dwf.ts text eol=lf
