@@ -248,6 +248,20 @@ const app: App = {
   openFileAt(sha, path) {
     void rpc('ui:openFileAt', { sha, path }).catch(showErr);
   },
+  // Issue #124：先开工作区文件本体（普通可编辑标签，语言功能完整）；宿主报不存在（历史提交中新增、
+  // 后来被删/改名的文件）则回退——文本文件回退该提交版本的只读快照（内容即本次新增的内容，与文件页
+  // 双击回退 #60 同一思路），二进制文件没有可读的文本快照，回退差异编辑器。请求超时不是「文件不存在」，
+  // 不回退（否则文件本体迟到打开时会与回退目标双开）
+  openFileOrAt(sha, path, fallback = 'snapshot') {
+    void rpc('ui:openFile', { path })
+      .catch(e => {
+        if (/request timeout/i.test(String((e as Error)?.message))) throw e;
+        return fallback === 'diff'
+          ? rpc('ui:openDiffEditor', { sha, path, worktree: false })
+          : rpc('ui:openFileAt', { sha, path });
+      })
+      .catch(showErr);
+  },
   revealInFM(path) {
     void rpc('ui:revealInFM', { path }).catch(showErr);
   },
@@ -1063,6 +1077,14 @@ window.addEventListener('message', e => {
       toolbar.update();
       commitBar.autoHidePushq();   // 已无待推送（如从其他入口推送完成）→ 推送询问条让位
       toolbar.syncFilterInputs(S.logFilter);
+      // 详情面板远端状态随刷新同步（v0.40，Issue #123）：按详情自己的提交在列表里找最新 pushed 标志——
+      // 否则推送/拉取后列表已更新，已打开的详情仍停在旧的「未推送」（v0.39 遗留）。用详情的 sha 而非
+      // S.selectedSha 比对：详情请求在途或失败时两者指向不同提交，按选中项会把别的提交的状态写进来
+      const openDetail = S.detail;
+      if (openDetail) {
+        const cur = st.commits.find(c => c.sha === openDetail.sha);
+        if (cur && cur.pushed !== undefined && cur.pushed !== openDetail.pushed) openDetail.pushed = cur.pushed;
+      }
       detail.update();
       // 刷新后选中仍在但详情缺失（如请求曾被刷新打断）：自动补拉
       if (S.selectedSha && !S.detailLoading && S.detail?.sha !== S.selectedSha) {

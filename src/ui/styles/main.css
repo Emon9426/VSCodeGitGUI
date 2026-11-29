@@ -435,11 +435,23 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
   align-items: center;
   cursor: pointer;   /* #49：可点列表行统一 pointer（原 default 与侧栏/详情行两派） */
 }
+/* v0.40 未推送区（Issue #123）：未推送行淡橙底连成一片。须排在 :hover/.selected 之前——
+   同特异性后者胜，悬停/选中态自然盖过底色 */
+.gg-row.unpushed { background: color-mix(in srgb, var(--vscode-charts-orange) 9%, transparent); }
 .gg-row:hover { background: var(--vscode-list-hoverBackground); }
 .gg-row.selected {
   background: var(--vscode-list-activeSelectionBackground);
   color: var(--vscode-list-activeSelectionForeground);
   box-shadow: inset 3px 0 0 var(--vscode-focusBorder);
+}
+/* 推送边界线（Issue #123）：顶部连续未推送区的末行，行底 1px 橙色虚线 = 与已推送历史的分界。
+   伪元素定位：不占行高、不挤内容（Canvas 走线在其上方穿过） */
+.gg-row.push-boundary::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--vscode-charts-orange) 85%, transparent);
+  pointer-events: none;
 }
 .gg-cell { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .gg-cell.msg { display: flex; align-items: center; gap: 6px; }
@@ -475,8 +487,11 @@ button:disabled { opacity: var(--gg-disabled-opacity); cursor: not-allowed; }
 .gg-chip.head.current { flex: none; min-width: 0; }
 .gg-chip.remote { color: var(--vscode-charts-purple); background: color-mix(in srgb, var(--vscode-charts-purple) 18%, transparent); }
 .gg-chip.tag { color: var(--vscode-charts-yellow); background: color-mix(in srgb, var(--vscode-charts-yellow) 18%, transparent); }
-/* v0.39 未推送徽标：橙（与 head 绿/remote 紫/tag 黄区分）；已推送不挂标（全列表噪音） */
+/* 未推送徽标：橙（与 head 绿/remote 紫/tag 黄区分）；已推送/未知不挂标（全列表噪音）。
+   v0.39 逐行挂；v0.40（Issue #123）顶部连续未推送区改由行底色 + 边界行表达，仅区外零散未推送行保留逐行徽标 */
 .gg-chip.push { color: var(--vscode-charts-orange); background: color-mix(in srgb, var(--vscode-charts-orange) 18%, transparent); }
+/* v0.40 边界行徽标「↑ 以上未推送」（Issue #123）：透明底 + 虚线描边，与行底虚线同一语言；不可收缩 */
+.gg-chip.push.boundary { flex: none; background: transparent; border-color: currentColor; border-style: dashed; }
 .gg-chip.more { opacity: 0.8; }
 /* Issue #24：HEAD 徽标恒醒目（描边加粗）；存在同名本地分支的远程徽标降淡（影子指针） */
 .gg-chip.current { font-weight: 600; border-color: currentColor; }

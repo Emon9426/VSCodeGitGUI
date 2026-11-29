@@ -114,6 +114,9 @@ const zh: Record<string, string> = {
   mergeDiffNote: '合并提交按第一父提交口径显示差异',
   unpushedChip: '未推送',
   unpushedChipTip: '此提交为本地独有（不被任何远程分支包含），尚未推送',
+  // Issue #123 推送边界行（顶部连续未推送区的末行）
+  unpushedAboveChip: '↑ 以上未推送',
+  unpushedAboveChipTip: '此提交及其上方（更新的）提交均未推送，未推送的提交可能属于其他本地分支；下方虚线是本地与远端的推送分界',
   pushStateLabel: '远端状态',
   pushStatePushed: '已推送',
   pushStatePushedTip: '此提交已被至少一个远程分支包含（截至最近一次 fetch/push）',
@@ -727,6 +730,9 @@ const en: Record<string, string> = {
   mergeDiffNote: 'Merge commits are diffed against their first parent',
   unpushedChip: 'Unpushed',
   unpushedChipTip: 'This commit exists only locally (not contained in any remote branch) — not pushed yet',
+  // Issue #123 push boundary row (last row of the leading unpushed run)
+  unpushedAboveChip: '↑ Unpushed above',
+  unpushedAboveChipTip: 'This commit and everything above it (newer) has not been pushed; unpushed commits may belong to other local branches. The dashed line below is the push boundary with the remote',
   pushStateLabel: 'Remote state',
   pushStatePushed: 'Pushed',
   pushStatePushedTip: 'Contained in at least one remote branch (as of the last fetch/push)',

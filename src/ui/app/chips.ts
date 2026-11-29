@@ -20,11 +20,7 @@ export function remoteHasLocal(name: string, localNames: Set<string> | undefined
   return i > 0 && localNames.has(name.slice(i + 1));
 }
 
-/** 未推送徽标（v0.39）：仅 pushed === false 时生成（本地独有提交）；已推送不挂标（全列表噪音），
- *  undefined（无远端/未知）同样不挂。文本/提示由调用方注入（i18n 在 UI 层）。 */
-export function pushChip(c: Commit, text: string, title: string): ChipModel | null {
-  return c.pushed === false ? { cls: 'gg-chip push', text, title } : null;
-}
+// 未推送徽标模型（v0.39 pushChip）已迁至 pushMark.ts（v0.40，Issue #123 范围样式：逐行/边界两种形态）
 
 export function chipModels(
   c: Commit,
