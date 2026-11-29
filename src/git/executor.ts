@@ -44,8 +44,25 @@ export function isGitError(e: unknown): e is GitError {
   return e instanceof GitError;
 }
 
+/** 允许被执行的程序名（小写比较）：只认 git；Windows 的路径可带 .exe */
+const GIT_PROGRAMS = new Set(['git', 'git.exe']);
+
+/** 把程序路径收窄为「名为 git 的可执行文件」：其它名字一律拒绝，不返回原值 */
+function gitProgramOf(program: string): string {
+  const base = path.basename(program).toLowerCase();
+  if (!GIT_PROGRAMS.has(base)) {
+    throw new GitError('E_GIT_NOT_FOUND', `refuse to execute a program that is not git: ${program}`);
+  }
+  return program;
+}
+
 export class GitExecutor {
-  constructor(private readonly gitPath: string) {}
+  /** 只读的 git 程序路径：构造时已经 gitProgramOf() 校验，构造后不可能指向别的程序 */
+  readonly gitPath: string;
+
+  constructor(gitPath: string) {
+    this.gitPath = gitProgramOf(gitPath);
+  }
 
   /** 探测顺序：设置 gitPath（仅接受已存在的绝对路径，任意值不得直达执行）→ 内置 Git 扩展提供的路径 → PATH */
   static async detect(configuredPath: string, builtinGitPath?: string): Promise<GitExecutor> {

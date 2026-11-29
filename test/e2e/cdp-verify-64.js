@@ -117,14 +117,14 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   })()`);
   check('A3a 侧栏找到 feature 分支行', await dblBranch('feature'));
   // 等 checkout 完成（repoState 推送 + 文件页自动重拉）
-  const sortKey = (s) => s.split(',').sort().join(',');
+  const sortedList = (s) => s.split(',').sort().join(',');
   let featOk = false, featDetail = '';
   for (let i = 0; i < 30 && !featOk; i++) {
     await sleep(700);
     items = await listItems();
     const cur2 = await crumbCur();
     featDetail = items.join(',') + ' @' + cur2;
-    featOk = sortKey(items.join(',')) === sortKey('lib,src,README.md,feature.txt') && cur2 === '(root)';
+    featOk = sortedList(items.join(',')) === sortedList('lib,src,README.md,feature.txt') && cur2 === '(root)';
   }
   check('A3b 切 feature 后文件列表自动跟随（docs 缺失回退根）', featOk, featDetail);
   const errToast = await E(`!!document.querySelector('.gg-toast.warn, .gg-toast.error')`).catch(() => false);
