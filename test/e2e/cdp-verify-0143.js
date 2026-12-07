@@ -68,7 +68,7 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond, detai
   check('详情面板 gg-dfiles 存在', uniq.dfiles >= 1 && uniq.dfilesHead >= 1);
 
   // 3) 文件页几何与不透明（深色）
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Files') || b.textContent.includes('文件'))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`);   // #125：视图按钮按 data-view 锚点定位，不按文案
   await sleep(2500);
   const geo = await E(`(() => {
     const q = s => document.querySelector(s);
@@ -87,7 +87,7 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond, detai
   await page.screenshot({ path: '.playwright-mcp/v0143-files-dark.png' });
 
   // 4) 图视图：选提交 → 详情面板变更文件列表（改名后的 gg-dfiles）
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Graph') || b.textContent.includes('图') || b.textContent.includes('提交'))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=graph]')?.click()`);
   await sleep(2000);
   await E(`(() => { const r = document.querySelector('.gg-list .gg-row'); if (r) r.dispatchEvent(new MouseEvent('click', { bubbles: true })); return !!r; })()`);
   await sleep(1200);
@@ -106,7 +106,7 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond, detai
   await page.screenshot({ path: '.playwright-mcp/v0143-detail-dark.png' });
 
   // 5) 回切文件页仍正常
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Files') || b.textContent.includes('文件'))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`);
   await sleep(1500);
   const back = await E(`(() => { const a = document.querySelector('.gg-files-addr'); const r = a && a.getBoundingClientRect(); return r ? { w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 100 && r.height > 10 } : null; })()`);
   check('回切文件页地址栏正常', !!(back && back.visible), JSON.stringify(back));

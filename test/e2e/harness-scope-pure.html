@@ -95,6 +95,9 @@
   const viewBtns = [...document.querySelectorAll('.gg-viewseg .gg-viewseg-btn')];
   ok('T1-viewseg-three', viewBtns.length === 3, 'got ' + viewBtns.length);
   ok('T1-viewseg-no-pure', !viewBtns.some(b => /纯提交/.test(b.textContent || '')));
+  // #125：三个视图按钮带稳定锚点 data-view（脚本不按文案定位）
+  ok('T1-viewseg-data-view', viewBtns.map(b => b.dataset.view).join(',') === 'graph,work,files', viewBtns.map(b => b.dataset.view).join(','));
+  const graphBtn = document.querySelector('.gg-viewseg-btn[data-view=graph]');
 
   // ---------- T2：点「纯提交」→ pure ----------
   const sentView = v => window.__sent.some(m => m && m.cmd === 'ui:setView' && m.args?.view === v);
@@ -102,7 +105,7 @@
   await twoFrames(); await sleep(60);
   ok('T2-setview-pure', sentView('pure'));
   ok('T2-pure-on', pureSeg?.classList.contains('on'));
-  ok('T2-graph-btn-off', !viewBtns[0]?.classList.contains('on'));   // 视图组「提交图」不亮（当前=pure）
+  ok('T2-graph-btn-off', !!graphBtn && !graphBtn.classList.contains('on'));   // 视图组「提交图」不亮（当前=pure）
 
   // ---------- T3：pure 态下切下拉/Checkbox → 范围与远程正交生效 ----------
   // 真机里选中态等宿主回推 repoState 才刷新——mock 补推同款状态
@@ -134,7 +137,7 @@
   await twoFrames(); await sleep(60);
   ok('T4-setview-graph', window.__sent.filter(m => m && m.cmd === 'ui:setView').length > sentCount0 && sentView('graph'));
   ok('T4-pure-off', !pureSeg?.classList.contains('on'));
-  ok('T4-graph-btn-on', viewBtns[0]?.classList.contains('on'));
+  ok('T4-graph-btn-on', graphBtn?.classList.contains('on') === true);
 
   finish(fails.length ? 'FAIL:' + fails.join('|') : 'PASS');
 })();

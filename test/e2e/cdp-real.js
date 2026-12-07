@@ -65,10 +65,10 @@ async function connectGb() {
   if (!gbWs) { console.log('FAIL: GitBoard webview not found'); process.exit(1); }
   const E = (js) => evalRaw(gbWs, WRAP(js));
   assert('GitBoard 面板打开（工具栏渲染）', true);
-  assert('第四视图「文件」按钮', await E(`[...document.querySelectorAll('.gg-viewseg-btn')].some(b => b.textContent.includes('Files'))`));
+  assert('第四视图「文件」按钮', await E(`!!document.querySelector('.gg-viewseg-btn[data-view=files]')`));   // #125：data-view 锚点
 
   // 文件页：根目录浏览（真实 git ls-tree + stat）
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Files')).click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]').click()`);
   await sleep(3000);
   const rootText = String(await E(`document.querySelector('.gg-files-list')?.textContent ?? ''`));
   assert('根目录浏览（已完成 目录可见）', rootText.includes('已完成'));

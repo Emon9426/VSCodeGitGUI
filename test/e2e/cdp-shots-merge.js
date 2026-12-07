@@ -44,7 +44,7 @@ const OUT = 'res/screenshots';
   let merging = false;
   for (let i = 0; i < 12 && !merging; i++) {
     merging = await E(`!!document.querySelector('.gg-work-confbar, [class*=conflict]') || document.body.textContent.includes('冲突')`).catch(() => false);
-    if (!merging) { await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(x => /工作副本|Working/i.test(x.textContent))?.click()`).catch(() => {}); await sleep(1500); }
+    if (!merging) { await E(`document.querySelector('.gg-viewseg-btn[data-view=work]')?.click()`).catch(() => {}); await sleep(1500); }   // #125：data-view 锚点
   }
   console.log('merging state:', merging);
   await sleep(1500);

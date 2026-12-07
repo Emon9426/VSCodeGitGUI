@@ -243,6 +243,13 @@ export function createToolbar(app: App): Toolbar {
   graphBtn.addEventListener('click', () => app.setView('graph'));
   workBtn.addEventListener('click', () => app.setView('work'));
   filesBtn.addEventListener('click', () => app.setView('files'));
+  // #125：稳定锚点——实机脚本与 harness 一律用 .gg-viewseg-btn[data-view=…] 定位，不按文案匹配。
+  // v0.37.0「工作副本」更名「文件状态」后，按子串「文件」找文件页会误中工作视图、按旧名找不到
+  // 按钮，17 个实机脚本静默失效（?.click() 不报错）。三个按钮都是幂等的「切到某视图」；
+  // 「纯提交」是开关（再点回提交图），不在此列，仍用 .gg-scope-btn.pure 定位
+  graphBtn.dataset.view = 'graph';
+  workBtn.dataset.view = 'work';
+  filesBtn.dataset.view = 'files';
   viewSeg.append(graphBtn, workBtn, filesBtn);
 
   // 侧栏折叠切换（工程/仓库/分支/远程向左收起；折叠后左缘把手展开，v0.14.1）

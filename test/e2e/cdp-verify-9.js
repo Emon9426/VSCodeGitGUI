@@ -48,17 +48,6 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   check('GitBoard 面板打开', opened);
   if (!opened) { await b.close(); process.exit(1); }
 
-  for (let i = 0; i < 10; i++) {
-    const ok = await page.evaluate(() => {
-      const seg = [...document.querySelectorAll('.gg-viewseg button')];
-      const w = seg.find(x => /工作副本|Working/i.test(x.textContent || ''));
-      if (w) { w.click(); return true; }
-      return false;
-    }).catch(() => false);
-    if (ok) break;
-    await sleep(800);
-  }
-
   let gb = null;
   for (let i = 0; i < 25 && !gb; i++) {
     const ts = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
@@ -74,6 +63,10 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   }
   if (!gb) { console.log('FAIL | webview 帧未找到'); await b.close(); process.exit(1); }
   const E = (js) => evalRaw(gb.ws, gb.W(js));
+  // 切到工作副本视图：#125 起在 webview 帧内按 data-view 锚点点——旧写法在主文档找 .gg-viewseg button
+  // （按钮在 iframe 里，永远找不到）且按旧名「工作副本」匹配，循环空转 8 秒后带过
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=work]')?.click()`);
+  await sleep(600);
 
   // A1：初始列表
   let staged = [], unstaged = [];

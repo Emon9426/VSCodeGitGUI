@@ -1,4 +1,12 @@
-/** 批量运行 test/e2e/*.html harness（document.title = 'e2e:PASS|FAIL' 报告） */
+/** 批量运行 test/e2e/*.html harness（document.title = 'e2e:PASS|FAIL' 报告）
+ *
+ * 视图切换按钮的定位约定（Issue #125）——harness 与实机 CDP 脚本一律用稳定锚点：
+ *     .gg-viewseg-btn[data-view=graph|work|files]
+ * 不要按按钮文案匹配。文案会随版本改名、随界面语言切换：v0.37.0 把「工作副本」更名「文件状态」后，
+ * 按子串「文件」找文件页会误中工作视图、按旧名找不到按钮，17 个实机脚本静默失效（?.click() 不报错）。
+ * 「纯提交」是开关（再点回提交图），不带 data-view，用 .gg-scope-btn.pure 定位；
+ * 工具栏网络按钮同理用 [data-kind=fetch|pull|push]。
+ */
 const { chromium } = require('playwright-core');
 const path = require('path');
 

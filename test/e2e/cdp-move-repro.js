@@ -55,7 +55,7 @@ function windowTitles() {
   const E = (js) => evalRaw(gbWs, WRAP(js));
 
   // 文件页 → 选中文件夹（已完成）
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Files')).click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]').click()`);   // #125：按 data-view 锚点定位，不按文案
   await sleep(3000);
   const clicked = await E(`(() => { const r = [...document.querySelectorAll('.gg-files-row')].find(x => x.textContent.includes('已完成')); if (r) r.click(); return !!r; })()`);
   await sleep(1500);

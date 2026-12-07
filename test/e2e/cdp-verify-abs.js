@@ -59,10 +59,11 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   if (!gb) { console.log('FAIL: no webview'); process.exit(1); }
   const E = (js) => evalRaw(gb.ws, gb.W(js));
 
-  const ver = await E(`document.body.textContent.match(/0\\.14\\.\\d+/)?.[0] || 'NONE'`);
-  check('版本 = 0.14.5', ver === '0.14.5', ver);
+  const ver = await E(`document.body.textContent.match(/\\d+\\.\\d+\\.\\d+/)?.[0] || 'NONE'`);
+  // 原断言把版本写死为 0.14.5（本脚本诞生时的版本），此后永远 FAIL——改为只核对工具栏显示了版本号
+  check('工具栏显示版本号', /^\d+\.\d+\.\d+$/.test(ver), ver);
 
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Files') || b.textContent.includes('文件'))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`);   // #125：data-view 锚点
   await sleep(2500);
 
   // 从 DOM 读当前仓库根（侧栏/状态里不可靠，直接用 webview 里 S.repos——通过面包屑外途径拿不到就走宿主消息）

@@ -49,7 +49,7 @@ const assert = (name, cond) => { (cond ? ok : bad).push(name); console.log((cond
   if (!gbWs) { console.log('FAIL: webview not found'); process.exit(1); }
   const E = (js) => evalRaw(gbWs, WRAP(js));
 
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => (b.textContent.includes('Files') || b.textContent.includes('文件'))).click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]').click()`);   // #125：data-view 锚点
   await sleep(3000);
 
   // 进入 已完成 → 选中 项目甲

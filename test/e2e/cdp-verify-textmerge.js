@@ -45,7 +45,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const W = (js) => `(() => { const d = globalThis.document.querySelector('#active-frame')?.contentDocument; if (!d) return null; const document = d; return (${js}); })()`;
   const E = (js) => gb.rawEval(W(js)).then(m => m?.result?.result?.value);
 
-  await E(`(() => { const b = [...document.querySelectorAll('button')].find(x => /Working Copy|工作副本/.test(x.title || x.textContent)); if (b) b.click(); return true; })()`);
+  await E(`(() => { const b = document.querySelector('.gg-viewseg-btn[data-view=work]'); if (b) b.click(); return true; })()`);   // #125：data-view 锚点（旧名「工作副本」已找不到）
   await sleep(800);
 
   // 关掉可能开着的合并器（切文件的 open 会自动 flush）

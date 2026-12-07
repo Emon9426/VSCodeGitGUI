@@ -105,7 +105,7 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   check('A6 贮藏重试后 HEAD 追上 upstream（merge 完成）', merged, mergedDetail);
 
   // ---------- B1：added.md 落地（文件页可见） ----------
-  await E(`[...document.querySelectorAll('.gg-viewseg button')].find(x => /文件|Files/.test(x.textContent || ''))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`);   // #125：data-view 锚点（旧写法子串「文件」会误中「文件状态」）
   await sleep(1200);
   let items = '';
   for (let i = 0; i < 10; i++) {

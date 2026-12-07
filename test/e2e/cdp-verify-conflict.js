@@ -68,12 +68,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const W = (js) => `(() => { const d = globalThis.document.querySelector('#active-frame')?.contentDocument; if (!d) return null; const document = d; const window = d.defaultView; return (${js}); })()`;
   const E = (js) => gb.rawEval(W(js)).then(m => m?.result?.result?.value);
 
-  // 切到工作副本视图（工具栏分段「工作副本」）
+  // 切到工作副本视图（工具栏分段；#125：按 data-view 锚点定位，不按文案）
   const switched = await E(`(() => {
-    const btns = [...document.querySelectorAll('button')];
-    const b = btns.find(x => /Working Copy|工作副本/.test(x.title || x.textContent));
+    const b = document.querySelector('.gg-viewseg-btn[data-view=work]');
     if (b) { b.click(); return true; }
-    return 'no-btn: ' + btns.slice(0, 30).map(x => x.title).filter(Boolean).join('|');
+    return 'no-btn: viewseg=' + document.querySelectorAll('.gg-viewseg-btn').length;
   })()`);
   console.log('switch-work-view:', switched);
   await sleep(1500);

@@ -47,7 +47,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const E = (js) => gb.rawEval(W(js)).then(m => m?.result?.result?.value);
 
   // 切工作副本 + 打开第一个冲突的合并器（blob.bin）
-  await E(`(() => { const b = [...document.querySelectorAll('button')].find(x => /Working Copy|工作副本/.test(x.title || x.textContent)); if (b) b.click(); return true; })()`);
+  await E(`(() => { const b = document.querySelector('.gg-viewseg-btn[data-view=work]'); if (b) b.click(); return true; })()`);   // #125：data-view 锚点（旧名「工作副本」已找不到）
   await sleep(800);
   const opened = await E(`(() => {
     const row = [...document.querySelectorAll('.gg-work-row.conflict')].find(r => /blob/.test(r.querySelector('.gg-work-fpath')?.title || ''));

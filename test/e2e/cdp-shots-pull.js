@@ -41,7 +41,7 @@ const OUT = 'res/screenshots';
   const E = (js) => evalRaw(gb.ws, gb.W(js));
 
   // 确保在提交图视图
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /提交图|Graph/i.test(b.textContent) && !/纯/.test(b.textContent))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=graph]')?.click()`);   // #125：data-view 锚点
   await sleep(1500);
 
   // 点 Fetch（⟳ 按钮，title/aria 含 Fetch/获取）

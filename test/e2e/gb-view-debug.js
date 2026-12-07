@@ -17,9 +17,9 @@ const PORT = (() => {
   const expr = `(function(){
     const d = globalThis.document.querySelector('#active-frame')?.contentDocument;
     if (!d) return 'NO_FRAME';
-    const segBtns = [...d.querySelectorAll('button')]
-      .filter(x => /Working Copy|工作副本|Pure|Browse|Commit graph/.test(x.title || x.textContent))
-      .map(x => ({ t: (x.title || x.textContent).slice(0, 34), on: (x.className || '').includes('on') }));
+    // #125：视图按钮按 data-view 锚点列出（纯提交是开关，无 data-view，按类名列出），不按文案匹配
+    const segBtns = [...d.querySelectorAll('.gg-viewseg-btn, .gg-scope-btn.pure')]
+      .map(x => ({ view: x.dataset.view || 'pure', t: (x.title || x.textContent).slice(0, 34), on: (x.className || '').includes('on') }));
     return JSON.stringify({
       view: d.body.className,
       mergeHidden: d.querySelector('.gg-merge')?.classList.contains('hidden'),
