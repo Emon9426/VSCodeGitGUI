@@ -1,6 +1,7 @@
 /** Webview 侧全局 UI 状态（唯一事实来源在扩展宿主，这里只是呈现缓存）。 */
 import { createT, type Lang, type Translate } from '../common/i18n';
-import type { AiModelInfo, Commit, CommitDetail, DiffPayload, FileHistoryItem, FileItem, GraphScope, PathChain, ProjectInfo, RecentMessage, RepoMeta, RepoState, WorkState } from '../common/models';
+import { parsePushRef, pushedLocalBranch } from '../common/pushRef';
+import type { AiModelInfo, BranchInfo, Commit, CommitDetail, DiffPayload, FileHistoryItem, FileItem, GraphScope, PathChain, ProjectInfo, RecentMessage, RepoMeta, RepoState, WorkState } from '../common/models';
 import type { ConfigDto } from '../common/protocol';
 import type { GraphData } from '../graph/lanes';
 
@@ -29,7 +30,12 @@ export interface App {
   pullFrom(remote: string, branch: string): void;
   /** #108 跟进：续推链的自动推送跳过事前拦截（behind 预检）——意图已确认、pull 刚完成，
    *  repoState 未刷新的陈旧 behind 不应再次触发拦截/重复拉取 */
-  runPush(opts?: { skipBehindGuard?: boolean }): void;
+  runPush(opts?: { skipBehindGuard?: boolean; branch?: BranchInfo }): void;
+  /** Issue #115：侧栏「推送此分支」——按分支名从当前状态解析，右键哪行推哪行；恰为当前分支时
+   *  与工具栏 Push 同路，非当前分支走 runPush 的 branch 显式路径 */
+  pushBranch(name: string): void;
+  /** Issue #115：推送失败后的「重试」沿用最近一次推送目标——非当前分支的推送不能退回推当前分支 */
+  repeatPush(): void;
   runRefresh(): void;
   cancelOp(opId: number): void;
   openSettings(): void;
@@ -264,11 +270,23 @@ export type UiState = typeof S;
 /** #14：推送目标——上游存在时显式推 HEAD:<上游分支名>（本地名≠上游名时，HEAD/本地名
  *  简写会静默推到远端同名分支，协作者按上游名拉取看不到提交）；无上游返回 undefined。
  *  上游形态恒为 <remote>/<branch>（git 远端名不含斜杠），分支名可含斜杠（嵌套名如 feat/x）。
- *  main.runPush 与 commitBar 推送询问条共用 */
-export function pushTarget(): { remote: string; branch: string } | undefined {
-  const upstream = S.state?.branches.find(b => b.isHead)?.upstream;
-  if (!upstream?.includes('/')) return undefined;
+ *  main.runPush 与 commitBar 推送询问条共用。
+ *  Issue #115：传入 branch 可求任一本地分支的推送目标——非当前分支的源端写完整 ref
+ *  refs/heads/<名>（推送不依赖检出状态，HEAD 只能代表当前分支）；缺省 = 当前分支 */
+export function pushTarget(branch?: BranchInfo): { remote: string; branch: string } | undefined {
+  const b = branch ?? S.state?.branches.find(x => x.isHead);
+  const upstream = b?.upstream;
+  if (!b || !upstream?.includes('/')) return undefined;
   const remote = upstream.slice(0, upstream.indexOf('/'));
   const upBranch = upstream.slice(remote.length + 1);
-  return remote && upBranch ? { remote, branch: `HEAD:${upBranch}` } : undefined;
+  if (!remote || !upBranch) return undefined;
+  // 当前分支沿用 HEAD:<上游名>（#14 原形态，本地名≠上游名不推错）；非当前分支用完整源 ref
+  return { remote, branch: b.isHead ? `HEAD:${upBranch}` : `refs/heads/${b.name}:${upBranch}` };
+}
+
+/** Issue #115：最近一次推送目标若为非当前分支（refs/heads/<名>:<上游名>），返回该分支名——
+ *  被拒分诊据此改走「检出并拉取推送」；当前分支的推送（HEAD:… / 纯分支名）返回 undefined */
+export function pushedOtherBranch(target: string | undefined): string | undefined {
+  const ref = target ? parsePushRef(target) : undefined;
+  return ref ? pushedLocalBranch(ref) : undefined;
 }

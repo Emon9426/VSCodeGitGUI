@@ -288,7 +288,9 @@ export function createSidebar(app: App): Sidebar {
         // 上游远端分支（无上游则无预选），语义所见即所得，消除旧「拉取此分支」非当前行
         // 实际拉当前分支的误导
         { label: S.t('pullThis'), run: () => app.openPullPicker(b.upstream ?? null) },
-        { label: S.t('pushThis'), run: () => app.runPush() },
+        // Issue #115：推送所见即所得——右键哪行推哪行（此前无参 runPush 永远推当前分支，与上面被
+        // 替换掉的旧「拉取此分支」同型误导）；非当前分支推 refs/heads/<名>:<上游名>，不依赖检出状态
+        { label: S.t('pushThis'), run: () => app.pushBranch(b.name) },
         { sep: true },
         { label: S.t('copyBranchName'), run: () => app.copy(b.name) },
         { sep: true },

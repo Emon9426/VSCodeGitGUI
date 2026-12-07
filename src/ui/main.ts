@@ -6,7 +6,7 @@ import { computeLanes } from '../graph/lanes';
 import { createT, type Lang } from '../common/i18n';
 import type { ExtEvent } from '../common/protocol';
 import { handleResponse, postRaw, rpc } from './rpc';
-import { S, pushTarget, type App } from './state';
+import { S, pushTarget, pushedOtherBranch, type App } from './state';
 import { el } from './util';
 import { createCommitList } from './app/commitList';
 import { createDetailPanel } from './app/detailPanel';
@@ -157,35 +157,54 @@ const app: App = {
     lastPullRefspec = { remote, branch };
     void rpc('op:pull', { remote, branch, strategy: S.config.defaultPullStrategy }).catch(showErr);
   },
-  runPush(opts?: { skipBehindGuard?: boolean }) {
+  runPush(opts) {
     if (netBusy()) { toast('warn', S.t('netOpBusy')); return; }
-    const branch = S.state?.head.branch;
-    const target = pushTarget();
+    // Issue #115：缺省推当前分支（工具栏 / 命令面板 / 续推链）；显式传 branch 时推该分支——
+    // 侧栏「推送此分支」右键哪行推哪行，不再推成当前分支
+    const explicit = opts?.branch;
+    const info = explicit ?? S.state?.branches.find(b => b.isHead);
+    const target = pushTarget(explicit);
+    // 无上游建分支时的源端：当前分支传分支名（#14 原形态）；非当前分支写完整 ref（推送不依赖检出状态）
+    const srcRef = explicit ? `refs/heads/${explicit.name}` : S.state?.head.branch;
+    // 非当前分支的确认文案带分支名（「推送此分支」作用于哪一支一目了然）
+    const text = (headKey: string, namedKey: string): string =>
+      explicit ? S.t(namedKey, { name: explicit.name }) : S.t(headKey);
     if (!target) {
       const remotes = S.state?.remotes ?? [];
       // #14：无上游——单远程保持原确认流；多远程（fork 工作流）remotes[0] 可能不是预期
       // 目标，改为列表让用户显式选择（选择即确认），推 -u 建立上游（本地名=远端新分支名）
       if (remotes.length > 1) {
-        void pickDialog(S.t('pushPickRemoteTitle'), S.t('pushPickRemoteText'), remotes.map(r => r.name), S.t('push')).then(remote => {
+        void pickDialog(S.t('pushPickRemoteTitle'), text('pushPickRemoteText', 'pushPickRemoteTextNamed'), remotes.map(r => r.name), S.t('push')).then(remote => {
           if (!remote) return;
-          void rpc('op:push', { remote, branch, setUpstream: true }).catch(showErr);
+          lastPush = { remote, branch: String(srcRef), setUpstream: true };
+          void rpc('op:push', lastPush).catch(showErr);
         });
         return;
       }
-      void confirmDialog(S.t('push'), S.t('pushNoUpstream'), S.t('push')).then(ok => {
+      void confirmDialog(S.t('push'), text('pushNoUpstream', 'pushNoUpstreamNamed'), S.t('push')).then(ok => {
         if (!ok) return;
-        const remote = remotes[0]?.name ?? 'origin';
-        void rpc('op:push', { remote, branch, setUpstream: true }).catch(showErr);
+        lastPush = { remote: remotes[0]?.name ?? 'origin', branch: String(srcRef), setUpstream: true };
+        void rpc('op:push', lastPush).catch(showErr);
       });
       return;
     }
     const remote = target.remote;
-    const head = S.state?.branches.find(b => b.isHead);   // target 已确保上游存在，head 必在
+    const behind = info?.behind ?? 0;
     // R3 事前拦截：本地落后远端 → 引导先拉取（拉取并推送 = pull 后无冲突自动续推）。
     // #108 跟进：续推链自动续推时跳过——pull 刚完成而 repoState 未刷新的陈旧 behind 会再次
     // 触发拦截→重复拉取循环（链靠刷新时序收敛、竞态断链）；推送意图已在链首确认，
     // 服务端 non-fast-forward 拒绝兜底仍在（被拒分诊可再走链）
-    if (!opts?.skipBehindGuard && (head?.behind ?? 0) > 0) {
+    if (!opts?.skipBehindGuard && behind > 0) {
+      if (explicit) {
+        // Issue #115：非当前分支落后其上游——pull 只作用于检出的分支，无法原地拉取合并；也不替用户
+        // 静默切换工作分支（检出会改动工作区）。确认后「检出该分支 → 拉取并推送」
+        void confirmDialog(
+          S.t('pushBehindTitle'),
+          S.t('pushBehindOtherText', { name: explicit.name, n: String(behind) }),
+          S.t('pushCheckoutPullPush'),
+        ).then(ok => { if (ok) checkoutThenPullPush(explicit.name); });
+        return;
+      }
       // #106：已选「以后自动」（gitboard.push.autoPullOnReject）→ 不再询问直接走链。事前拦截
       // （behind>0 预检）与事后被拒（non-fast-forward）是同一意图的两个检测时机，同语义生效；
       // 自动化仍以本次显式点击推送为前提，冲突中止挂起/失败作废与手动点按钮完全一致
@@ -197,7 +216,7 @@ const app: App = {
       // #49：拉取并推送非不可逆操作，确认框用常规级（原 danger 降级）
       void confirmDialog(
         S.t('pushBehindTitle'),
-        S.t('pushBehindText', { n: String(head?.behind ?? 0) }),
+        S.t('pushBehindText', { n: String(behind) }),
         S.t('pushPullAndPush'),
       ).then(ok => {
         if (!ok) return;
@@ -206,8 +225,24 @@ const app: App = {
       });
       return;
     }
-    // #14：显式 refspec 推上游分支（target.branch = HEAD:<上游分支名>），本地名≠上游名不再静默推错
-    void rpc('op:push', { remote, branch: target.branch }).catch(showErr);
+    // #14：显式 refspec 推上游分支，本地名≠上游名不再静默推错——当前分支 HEAD:<上游分支名>，
+    // 非当前分支 refs/heads/<名>:<上游分支名>（#115）
+    lastPush = { remote, branch: target.branch };
+    void rpc('op:push', lastPush).catch(showErr);
+  },
+  pushBranch(name) {
+    // Issue #115：行渲染后状态可能已刷新（外部切了分支）——按名字从当前状态重新解析；
+    // 恰为当前分支时与工具栏 Push 同路
+    const b = S.state?.branches.find(x => x.name === name);
+    if (!b) { toast('warn', S.t('pushBranchGone', { name })); return; }
+    if (b.isHead) app.runPush();
+    else app.runPush({ branch: b });
+  },
+  repeatPush() {
+    // Issue #115：「重试」沿用最近一次推送目标——非当前分支的推送失败后，重试不能退回推当前分支
+    if (netBusy()) { toast('warn', S.t('netOpBusy')); return; }
+    if (!lastPush) { app.runPush(); return; }   // 非本面板发起的推送（命令面板等）：沿用原行为推当前分支
+    void rpc('op:push', lastPush).catch(showErr);
   },
   runRefresh() {
     // 成功反馈收敛（Issue #18 决议 2）：进度行绿闪 + 按钮闪绿足够，不再弹庆祝 toast
@@ -667,7 +702,7 @@ const RETRYABLE_KINDS = new Set(['fetch', 'pull', 'push', 'refresh']);
 function retryOp(kind: string): void {
   if (kind === 'fetch') app.runFetch();
   else if (kind === 'pull') app.runPull();
-  else if (kind === 'push') app.runPush();
+  else if (kind === 'push') app.repeatPush();   // #115：沿用最近一次推送目标（可能是非当前分支）
   else if (kind === 'refresh') app.runRefresh();
 }
 
@@ -914,6 +949,24 @@ let lastPullRefspec: { remote: string; branch: string } | null = null;
 let pendingPullVerdict = false;
 /** 冲突路径的统一推送确认（Issue #7 方案 E）：冲突出现时置位，完成合并后弹确认条，中止作废 */
 let pendingPushAfterResolve = false;
+/** Issue #115：最近一次请求宿主执行的推送目标——失败通知的「重试」与被拒分诊沿用（非当前分支的
+ *  推送不能被当成当前分支处理：不能拉当前分支、不能重试成推当前分支）；换仓库作废 */
+let lastPush: { remote: string; branch: string; setUpstream?: boolean } | undefined;
+/** Issue #115：「检出并拉取推送」的目标分支（非当前分支落后上游时的引导）：检出成功、HEAD 已是该分支
+ *  后自动续接既有「拉取并推送」链；检出失败 / 换仓库 / 检出结束时 HEAD 不是它 → 作废 */
+let pendingChainCheckout: string | undefined;
+
+/**
+ * Issue #115：非当前分支的「检出并拉取推送」——先检出该分支，成功后自动走「拉取并推送」
+ * （干净 pull 自动续推 / 冲突中止挂起 / 失败作废，全部复用既有链）。续接时机见 repoState 处理器：
+ * 检出的 opResult 到达时本地 S.state.head 还是旧分支，要等 repoState 回推确认 HEAD 已切换
+ */
+function checkoutThenPullPush(name: string): void {
+  if (netBusy()) { toast('warn', S.t('netOpBusy')); return; }
+  if (S.work.state?.mergeActive) { toast('warn', S.t('blockedByMerge')); return; }
+  pendingChainCheckout = name;
+  app.checkoutRef(name);
+}
 
 /** 冲突解决乐观态清理（Issue #7）：已不在 conflicts 组的路径解除 ⏳；返回是否有变化 */
 function pruneResolving(): boolean {
@@ -1040,6 +1093,8 @@ window.addEventListener('message', e => {
         pendingPushAfterPull = false;
         pendingPullVerdict = false;
         pendingPushAfterResolve = false;
+        pendingChainCheckout = undefined;
+        lastPush = undefined;
         // 工作副本：换仓库 → 选中/diff 失效，草稿待重载
         S.work.state = undefined;
         S.work.selectedPath = undefined;
@@ -1056,6 +1111,18 @@ window.addEventListener('message', e => {
         S.selectedFile = undefined;
       }
       S.state = st;
+      // Issue #115：「检出并拉取推送」——HEAD 已切到目标分支即续接拉取并推送（检出结果不看 opResult
+      // 时的本地状态：那时 repoState 尚未回推、S.state.head 还是旧分支）。HEAD 还没切过去说明检出仍在
+      // 进行（watcher 中途触发的刷新），保留标志等下一个 repoState；检出已结束而 HEAD 不是目标分支则作废
+      if (pendingChainCheckout !== undefined && !repoChanged) {
+        if (!st.head.detached && st.head.branch === pendingChainCheckout) {
+          pendingChainCheckout = undefined;
+          pendingPushAfterPull = true;
+          app.runPull();
+        } else if (![...S.activeOps.values()].some(o => o.kind === 'checkout')) {
+          pendingChainCheckout = undefined;
+        }
+      }
       S.commits = st.commits;
       // 先同步 logFilter 再算 lanes：本次快照就是按 st.logFilter 产出的（Issue #52 孤儿根
       // 语义依赖过滤态判定，若读旧值首个过滤事件仍走全量语义 → lane 泄漏列宽爆炸）
@@ -1174,9 +1241,20 @@ window.addEventListener('message', e => {
         if (m.cancelled) {
           notify('info', { title: m.message || S.t('opCancelled') });
         } else if (m.kind === 'push' && m.outputTail && pushNeedsPull(m.outputTail)) {
-          // #106：已选「以后自动」→ 不弹询问，直接挂续推链自动 pull→push（与手动点按钮的链路语义
-          // 完全一致：干净 pull 自动续推 / 冲突中止挂起待解决 / 失败作废）
-          if (S.config.autoPullOnReject) {
+          // Issue #115：被拒的是非当前分支——下面的「拉取并推送」「以后自动」都作用于当前分支（pull 只拉
+          // 检出的分支），不能用；改引导「检出并拉取推送」。切换工作分支会改动工作区，必须显式点击确认，
+          // 即使开了 autoPullOnReject 也不自动执行
+          const other = pushedOtherBranch(lastPush?.branch);
+          if (other) {
+            notify('error', {
+              title: S.t('pushRejectedTitle'),
+              body: S.t('pushRejectedOtherText', { name: other }),
+              detail: m.outputTail,
+              actions: [{ label: S.t('pushCheckoutPullPush'), primary: true, run: () => checkoutThenPullPush(other) }],
+            });
+          } else if (S.config.autoPullOnReject) {
+            // #106：已选「以后自动」→ 不弹询问，直接挂续推链自动 pull→push（与手动点按钮的链路语义
+            // 完全一致：干净 pull 自动续推 / 冲突中止挂起待解决 / 失败作废）
             pendingPushAfterPull = true;
             app.runPull();
           } else {
@@ -1263,6 +1341,8 @@ window.addEventListener('message', e => {
       }
       // 中止合并：统一推送确认作废（方案 E）
       if (m.kind === 'mergeAbort') pendingPushAfterResolve = false;
+      // Issue #115：「检出并拉取推送」的检出失败（未提交修改挡住检出等）→ 链条作废，错误通知照常给出
+      if (m.kind === 'checkout' && !m.ok) pendingChainCheckout = undefined;
       break;
     case 'notify':
       notify(m.level, { title: m.message });

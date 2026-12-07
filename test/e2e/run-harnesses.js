@@ -32,9 +32,14 @@ const path = require('path');
     // Issue #112：跨分支拉取 From 选择器（Pull 按钮/侧栏入口/预选/搜索/refspec rpc）
     // Issue #123：提交图未推送范围样式（未推送区底色 / 推送边界行虚线+徽标 / 零散行逐行徽标 / 全已推送与未知无标记）
     // Issue #124：提交详情双击去向（新增开文件本体 / 其余开差异编辑器 / 工作区缺文件回退只读快照 / 单击与右键不变）
-    'harness-pullfrom.html', 'harness-push-boundary.html', 'harness-detail-dblclick.html'];
+    'harness-pullfrom.html', 'harness-push-boundary.html', 'harness-detail-dblclick.html',
+    // Issue #115：侧栏「推送此分支」所见即所得（非当前分支 refspec / 无上游确认 / 落后引导检出并拉取推送 /
+    // 被拒分诊不作用于当前分支 / 重试沿用目标）
+    'harness-push-branch.html'];
   let fails = 0;
-  for (const h of list) {
+  // 命令行给了文件名则只跑这些（如 node test/e2e/run-harnesses.js harness-push-branch.html），否则跑全套
+  const names = process.argv.slice(2).filter(a => /\.html$/.test(a));
+  for (const h of (names.length ? names : list)) {
     try {
       await page.goto('http://127.0.0.1:8917/test/e2e/' + h, { waitUntil: 'load', timeout: 15000 });
       await page.waitForFunction(() => /-e2e:/.test(document.title) || document.title.startsWith('e2e:'), null, { timeout: 30000 });

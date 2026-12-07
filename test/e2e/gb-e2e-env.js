@@ -10,6 +10,7 @@
  * 场景：
  *   64    Issue #64  切分支后文件页自动跟随（main/feature 双分支）        → cdp-verify-64.js
  *   9     Issue #9   工作副本多选批量 + 编辑器保存实时刷新                  → cdp-verify-9.js
+ *   115   Issue #115 侧栏「推送此分支」右键哪行推哪行（bare 远端 + 多分支） → cdp-verify-115.js
  *
  * 约定与踩坑（勿回退）：
  *  - 子进程参数全字面量内联：git / Code.exe 调用的程序与每一项参数都是字面量（参数数组直达
@@ -87,7 +88,65 @@ function buildV9() {
   fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/u3.md', 'unstaged change u3');
 }
 
-const BUILDS = { '64': buildV64, '9': buildV9 };
+/** Issue #115：bare 远端 + 工作克隆（HEAD=main）。main 本地领先 1（未推）；dev 有上游、本地领先 1；
+ *  topic 无上游；stale 有上游、领先 1 且落后 1（分叉，remote-side 推过）。profile 预置
+ *  autoPullOnReject=true（验证「非当前分支被拒不自动化、当前分支被拒仍自动走链」的对照） */
+function buildV115() {
+  spawnSync('git', ['init', '--bare', '-b', 'main', '-q', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git'], RUN);
+  spawnSync('git', ['clone', '-q', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'config', 'user.name', 'Emon'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'config', 'user.email', 'emon@example.com'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'config', 'commit.gpgsign', 'false'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/README.md', '# gb115 fixture');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 'c1 base main'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'push', '-q', '-u', 'origin', 'main'], RUN);
+  // dev：d1 已推（建立上游 origin/dev），d2 未推 → 本地领先 1
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'checkout', '-q', '-b', 'dev'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/dev.txt', 'dev one');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 'd1 dev one'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'push', '-q', '-u', 'origin', 'dev'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/dev.txt', 'dev two');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 'd2 dev two'], RUN);
+  // topic：从未推送、无上游
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'checkout', '-q', '-b', 'topic', 'main'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/topic.txt', 'topic one');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 't1 topic one'], RUN);
+  // stale：s1 已推；本地再提交 s2（未推），远端随后被另一个克隆推进 r1 → 领先 1 且落后 1（分叉），
+  // 拉取必须产生合并提交——「检出并拉取推送」走的是合并路径而不是快进
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'checkout', '-q', '-b', 'stale', 'main'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/stale.txt', 'stale one');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 's1 stale one'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'push', '-q', '-u', 'origin', 'stale'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/stale-local.txt', 'stale local change');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 's2 stale local'], RUN);
+  spawnSync('git', ['clone', '-q', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'config', 'user.name', 'Emon'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'config', 'user.email', 'emon@example.com'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'config', 'commit.gpgsign', 'false'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'checkout', '-q', 'stale'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side/remote-stale.txt', 'remote stale change');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'commit', '-q', '-m', 'r1 remote stale'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'push', '-q', 'origin', 'stale'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'fetch', '-q', 'origin'], RUN);
+  // 回到 main 并留一个未推送提交：验证推 dev 时不会把当前分支推出去
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'checkout', '-q', 'main'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/main.txt', 'main local');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 'm2 main local'], RUN);
+  // 测试 profile：autoPullOnReject 开（场景 E 的对照：当前分支被拒仍自动走链）
+  fs.mkdirSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/vscode-user/User', { recursive: true });
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/vscode-user/User/settings.json',
+    JSON.stringify({ 'workbench.startupEditor': 'none', 'gitboard.push.autoPullOnReject': true }, null, 2));
+}
+
+const BUILDS = { '64': buildV64, '9': buildV9, '115': buildV115 };
 
 // ---------------------------------------------------------------------------
 // 构建新鲜度 / 实例生命周期
@@ -208,6 +267,7 @@ function handOver(name) {
   switch (name) {
     case '64': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-64.js'); return;
     case '9': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-9.js'); return;
+    case '115': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-115.js'); return;
     default: throw new Error('未知场景: ' + name);
   }
 }
@@ -228,10 +288,17 @@ function handOver(name) {
 
   await closeInstanceOnPort();   // 上一轮留下的实例占着夹具目录，先关掉
   await sleep(3000);
+  // 夹具目录：work + 场景 115 的 bare 远端与 remote-side（上一轮的实例已关，仍占用则重试）
+  const dirs = [WORK, 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side'];
   for (let i = 0; i < 10; i++) {
-    try { fs.rmSync(WORK, { recursive: true, force: true }); break; } catch { await sleep(1000); }
+    let busy = false;
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { busy = true; } }
+    if (!busy) break;
+    await sleep(1000);
   }
-  if (fs.existsSync(WORK)) throw new Error('无法清理上一轮夹具目录（仍被占用）: ' + WORK);
+  for (const d of dirs) {
+    if (fs.existsSync(d)) throw new Error('无法清理上一轮夹具目录（仍被占用）: ' + d);
+  }
   fs.mkdirSync(WORK, { recursive: true });
   build();
   const head = execFileSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'log', '--oneline', '--all'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();

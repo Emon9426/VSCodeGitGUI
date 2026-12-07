@@ -10,6 +10,7 @@ import * as vscode from 'vscode';
 import { createT, resolveLang, type Lang, type Translate } from '../common/i18n';
 import type { Commit, FileEntry, LogFilter, MergeSessionAny, ProjectInfo, PullFileStatMap, PullSummaryHistoryItem, RepoMeta, RepoState, WorkState } from '../common/models';
 import { applyProjectOrder } from '../common/projects';
+import { parsePushRef, safeRefPart } from '../common/pushRef';
 import { RENAME_SEP } from '../common/models';
 import type { ColWidths, ConfigDto, ExtEvent, ExtResponse, FixStepDto, OpKind, WVRequest } from '../common/protocol';
 import { GitError, GitExecutor, isGitError } from '../git/executor';
@@ -430,9 +431,17 @@ export class GraphPanel {
         });
         return null;
       }
-      case 'op:push':
-        this.startOp({ kind: 'push', remote: args.remote, branch: args.branch, setUpstream: !!args.setUpstream });
+      case 'op:push': {
+        // Issue #115：branch 有三种形态——本地分支名（无上游：远端建同名分支）/ HEAD:<上游名>（当前分支，#14）/
+        // refs/heads/<名>:<上游名>（非当前分支，侧栏「推送此分支」）。入口做白名单校验（纵深防御，与 op:pull
+        // 同款；execFile 参数数组无 shell 面）：两段都不得以 - 开头（名为 --all 的分支会被 git 当选项解析）、
+        // 无空白/控制字符、目标段非空（`a:` 在 git 里是删除远端分支）
+        const ref = parsePushRef(args.branch);
+        const remote = typeof args.remote === 'string' ? args.remote.trim() : '';
+        if (!ref || !safeRefPart(remote)) throw new Error(this.t('invalidPushTarget'));
+        this.startOp({ kind: 'push', remote, branch: args.branch, setUpstream: !!args.setUpstream });
         return null;
+      }
       case 'op:reset':
         this.startOp({ kind: 'reset', sha: args.sha, mode: args.mode ?? 'mixed' });
         return null;
@@ -1557,7 +1566,13 @@ export class GraphPanel {
     if (kind === 'fetch') this.startOp({ kind: 'fetch', all: true, prune: this.config.fetchPrune });
     // pull 已并入 From 选择器（Issue #112）：gitboard.pull → openPullPicker → webview 弹窗
     if (kind === 'push') {
-      this.startOp({ kind: 'push', remote, branch: head?.branch ?? 'HEAD', setUpstream: !upstream });
+      const branch = head?.branch ?? 'HEAD';
+      // Issue #115：与 op:push 入口同一套白名单——名为 --all / --mirror 的当前分支会被 git 当选项解析
+      if (!parsePushRef(branch) || !safeRefPart(remote)) {
+        void vscode.window.showErrorMessage(this.t('invalidPushTarget'));
+        return;
+      }
+      this.startOp({ kind: 'push', remote, branch, setUpstream: !upstream });
     }
   }
 
