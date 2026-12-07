@@ -150,7 +150,7 @@ async function connectMain() {
 /** 工作副本选中目标行并点 reveal；返回 { locs, toasts } */
 async function revealInWorkView(E, page, rel) {
   for (let i = 0; i < 12; i++) {
-    const ok = await E(`(() => { const b = [...document.querySelectorAll('.gg-viewseg-btn')].find(b => /工作副本|Working Copy/i.test(b.textContent||'')); if (b) { b.click(); return true; } return false; })()`).catch(() => false);
+    const ok = await E(`(() => { const b = document.querySelector('.gg-viewseg-btn[data-view=work]'); if (b) { b.click(); return true; } return false; })()`).catch(() => false);   // #125：data-view 锚点
     if (ok) break;
     await sleep(1000);
   }

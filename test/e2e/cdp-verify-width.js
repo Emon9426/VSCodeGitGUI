@@ -45,11 +45,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const W = (js) => `(() => { const d = globalThis.document.querySelector('#active-frame')?.contentDocument; if (!d) return null; const document = d; const window = d.defaultView; return (${js}); })()`;
   const E = (js) => gb.rawEval(W(js)).then(m => m?.result?.result?.value);
 
-  // 关掉可能残留的合并器，再切工作副本视图（注意按钮 title 为 "Working copy" 小写 c）
+  // 关掉可能残留的合并器，再切工作副本视图（#125：按 data-view 锚点定位，不按文案/title）
   await E(`(() => {
     const close = document.querySelector('.gg-merge:not(.hidden) .gg-merge-close');
     if (close) close.click();
-    const b = [...document.querySelectorAll('button')].find(x => /Working [Cc]opy|工作副本/.test(x.title || x.textContent));
+    const b = document.querySelector('.gg-viewseg-btn[data-view=work]');
     if (b) b.click();
     return !!b;
   })()`);

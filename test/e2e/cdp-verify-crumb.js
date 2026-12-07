@@ -56,11 +56,12 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   if (!gb) { console.log('FAIL: no webview'); process.exit(1); }
   const E = (js) => evalRaw(gb.ws, gb.W(js));
 
-  const ver = await E(`document.body.textContent.match(/0\\.14\\.\\d+/)?.[0] || 'NONE'`);
-  check('版本 = 0.14.4', ver === '0.14.4', ver);
+  const ver = await E(`document.body.textContent.match(/\\d+\\.\\d+\\.\\d+/)?.[0] || 'NONE'`);
+  // 原断言把版本写死为 0.14.4（本脚本诞生时的版本），此后永远 FAIL——改为只核对工具栏显示了版本号
+  check('工具栏显示版本号', /^\d+\.\d+\.\d+$/.test(ver), ver);
 
-  // 切到文件页
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => b.textContent.includes('Files') || b.textContent.includes('文件'))?.click()`);
+  // 切到文件页（#125：按 data-view 锚点定位，不按文案——子串「文件」会误中「文件状态」）
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`);
   await sleep(2500);
 
   // 根目录状态

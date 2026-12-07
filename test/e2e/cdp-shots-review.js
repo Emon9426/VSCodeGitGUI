@@ -107,31 +107,18 @@ async function connectGb(port) {
   await sleep(400);
 
   // 6 工作副本视图
-  await ev(ws, `(() => {
-    const segs = [...document.querySelectorAll('.gg-viewseg')];
-    const seg = segs.find(x => /working/i.test(x.textContent) || /工作副本/.test(x.textContent)) || segs[2];
-    if (seg) seg.click();
-    return true;
-  })()`);
+  // #125：视图按钮按 data-view 锚点定位（旧写法把 .gg-viewseg 容器当按钮点，自四键合为一组后一直空操作）
+  await ev(ws, `(() => { document.querySelector('.gg-viewseg-btn[data-view=work]').click(); return true; })()`);
   await sleep(1200);
   await shot('06-work-view.png');
 
   // 7 文件历史视图
-  await ev(ws, `(() => {
-    const segs = [...document.querySelectorAll('.gg-viewseg')];
-    const seg = segs.find(x => /files|文件/i.test(x.textContent)) || segs[3];
-    if (seg) seg.click();
-    return true;
-  })()`);
+  await ev(ws, `(() => { document.querySelector('.gg-viewseg-btn[data-view=files]').click(); return true; })()`);
   await sleep(1200);
   await shot('07-files-view.png');
 
   // 8 删除分支确认框（danger 对话框样态）
-  await ev(ws, `(() => {
-    const segs = [...document.querySelectorAll('.gg-viewseg')];
-    if (segs[0]) segs[0].click();
-    return true;
-  })()`);
+  await ev(ws, `(() => { document.querySelector('.gg-viewseg-btn[data-view=graph]').click(); return true; })()`);
   await sleep(800);
   await ev(ws, `(() => {
     const rows = [...document.querySelectorAll('.gg-side-item.branch')];

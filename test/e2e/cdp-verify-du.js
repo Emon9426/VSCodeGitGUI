@@ -66,7 +66,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(2500);
 
   // 切工作副本视图
-  await E(`(() => { const b = [...document.querySelectorAll('button')].find(x => /Working Copy|工作副本/.test(x.title || x.textContent)); if (b) b.click(); return true; })()`);
+  await E(`(() => { const b = document.querySelector('.gg-viewseg-btn[data-view=work]'); if (b) b.click(); return true; })()`);   // #125：data-view 锚点（旧名「工作副本」已找不到）
   await sleep(1200);
   const before = await E(`(() => ({
     conflicts: [...document.querySelectorAll('.gg-work-row.conflict')].map(r => r.querySelector('.gg-work-fpath')?.title),

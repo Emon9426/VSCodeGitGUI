@@ -80,10 +80,9 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   }
   check('仓库状态加载（提交行渲染）', ready);
 
-  // 视图分段：切到文件页（找含「文件」字的分段按钮）
-  const filesBtnSel = `[...document.querySelectorAll('.gg-viewseg button')].find(b => /文件|Files/.test(b.textContent || ''))`;
-  const toFiles = async () => { await E(`${filesBtnSel}?.click()`); await sleep(400); };
-  const toGraph = async () => { await E(`[...document.querySelectorAll('.gg-viewseg button')].find(b => /图表|Graph|提交图/.test(b.textContent || ''))?.click()`); await sleep(400); };
+  // 视图分段：按 data-view 锚点定位（#125）——旧写法按子串「文件」找文件页，v0.37.0 起会先命中「文件状态」
+  const toFiles = async () => { await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`); await sleep(400); };
+  const toGraph = async () => { await E(`document.querySelector('.gg-viewseg-btn[data-view=graph]')?.click()`); await sleep(400); };
   await toFiles();
 
   // 当前列表条目（名称+是否目录）
@@ -183,10 +182,11 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   await sleep(300);
 
   // ---------- B4：工作副本视图 ----------
-  await E(`[...document.querySelectorAll('.gg-viewseg button')].find(b => /工作|Work/.test(b.textContent || ''))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=work]')?.click()`);   // 旧写法 /工作|Work/ 在 v0.37.0 更名后已匹配不到
   await sleep(800);
-  const workOk = await E(`!!document.querySelector('.gg-work') || document.body.textContent.includes('暂无更改') || document.body.textContent.includes('No changes') || true`);
-  check('B4 工作副本视图可进入（无脚本错误）', !!workOk);
+  // 断言锚点=.gg-body.work-mode（工作视图激活时 body 的状态类）；原先末尾的「|| true」让断言恒真，已去掉
+  const workOk = await E(`!!document.querySelector('.gg-body.work-mode')`);
+  check('B4 工作副本视图可进入（body 带 work-mode）', !!workOk);
 
   const fail = results.filter(r => !r.pass).length;
   console.log(`\n== 结果：${results.length - fail}/${results.length} 通过 ==`);

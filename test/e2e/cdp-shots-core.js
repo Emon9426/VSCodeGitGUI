@@ -92,18 +92,18 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   await E(`document.querySelector('.gg-scope-btn.pure')?.click()`);
   await sleep(2000);
   await shot('pure-view.png');
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /提交图|Graph/i.test(b.textContent) && !/纯/.test(b.textContent))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=graph]')?.click()`);   // #125：视图按钮按 data-view 锚点定位，不按文案
   await sleep(1500);
 
   // ---- ③ 工作副本：三态 + 分组 + 提交栏 ----
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /工作副本|Working/i.test(b.textContent))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=work]')?.click()`);
   await sleep(2200);
   await E(`(() => { const r = document.querySelector('.gg-work-row'); if (r) r.dispatchEvent(new MouseEvent('click', { bubbles: true })); return !!r; })()`);
   await sleep(1500);
   await shot('working-copy.png');
 
   // ---- ④ 文件历史页：进入子目录 + 选中文件显示历史 ----
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /文件|Files/i.test(b.textContent))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=files]')?.click()`);
   await sleep(2200);
   // 双击进入“已完成”
   await E(`(() => { const rows = [...document.querySelectorAll('.gg-files-table .gg-files-row')]; const t = rows.find(r => (r.querySelector('.gg-files-nm-t')||{}).textContent === '已完成'); if (t) t.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return !!t; })()`);
@@ -114,7 +114,7 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond }); co
   await shot('file-history.png');
 
   // ---- ⑤ 右键菜单（提交行）----
-  await E(`[...document.querySelectorAll('.gg-viewseg-btn')].find(b => /提交图|Graph/i.test(b.textContent) && !/纯/.test(b.textContent))?.click()`);
+  await E(`document.querySelector('.gg-viewseg-btn[data-view=graph]')?.click()`);
   await sleep(2000);
   await E(`(() => { const r = document.querySelector('.gg-list .gg-row'); if (!r) return false; const rc = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rc.x + 120, clientY: rc.y + 8 })); return true; })()`);
   await sleep(700);

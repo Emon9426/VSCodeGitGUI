@@ -96,10 +96,8 @@
   if (histBtn) { histBtn.click(); await twoFrames(); assert('hist-rpc', window.__sentFind('pullHistory').length === 1); }
 
   // ---- ② 文件页双击回退 ----
-  const viewBtns = [...document.querySelectorAll('.gg-viewseg-btn')];
-  // #92 后视图组三按钮（纯提交并入范围分段器）——按文字定位，勿写死序号；
-  // 须精确匹配：v0.37.0 起另有「文件状态」(File Status) 按钮，子串/Files 前缀匹配会误命中
-  const filesBtn = viewBtns.find(b => /^(文件|Files)$/i.test((b.textContent || '').trim()));
+  // #125：视图按钮按 data-view 锚点定位（不按文案/序号——文案会改名：v0.37.0 起另有「文件状态」按钮）
+  const filesBtn = document.querySelector('.gg-viewseg-btn[data-view=files]');
   assert('files-view-btn', !!filesBtn);
   if (filesBtn) {
     filesBtn.click();
