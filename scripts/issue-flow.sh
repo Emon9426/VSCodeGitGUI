@@ -14,6 +14,8 @@
 #
 # 网络：本机到 github.com 的 HTTPS 会整段时间不通，而 SSH 443 始终可用。本脚本里凡经网络的步骤
 # 都按「先 origin（HTTPS），失败改走 SSH 443」处理；SSH 地址由 origin 推导，remote 配置永不改动。
+# 注意 HTTPS 的典型故障是低速挂住而不是立刻失败：自己的 git 调用走 GIT_HTTP，会拉起 git 的 gh 调用
+# 走 gh_git（带时长上限），否则「失败才回退」永远等不到（#140）。
 set -euo pipefail
 BASE="main"
 if command -v gh >/dev/null 2>&1; then GH="gh"; else GH="C:/Users/Emon/.zcode/tools/gh/bin/gh.exe"; fi
@@ -25,6 +27,18 @@ GIT_HTTP="git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30"
 die() { echo "错误: $*" >&2; exit 1; }
 trap 'echo "issue-flow: 命令失败于第 $LINENO 行" >&2' ERR
 usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+# gh_git <最长秒数> <gh 子命令及参数…>：带停滞保护的 gh 调用（#140）。
+# gh 会拉起本地 git——issue develop 建好远端分支后的 fetch、pr merge 之后的 checkout + pull——
+# 而本机到 github.com 的 HTTPS 典型故障是低速挂住而不是立刻失败。不加保护时这些调用永不返回，
+# 调用方的 SSH 443 回退就永远等不到（无人值守会卡死：实测挂了 3 分钟以上不报错）。
+# 限定时长，并让 gh 拉起的 git 带低速中断（GIT_CONFIG_* 环境变量对子进程 git 生效），
+# 挂起于是转成非零退出。黑洞代理对照：旧脚本挂住 >2 分钟，加保护后在时限内回退。
+gh_git() {  # gh_git <最长秒数> <gh 子命令…>
+  local limit="$1"; shift
+  timeout "$limit" env GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.lowSpeedLimit GIT_CONFIG_VALUE_0=1000 \
+    GIT_CONFIG_KEY_1=http.lowSpeedTime GIT_CONFIG_VALUE_1=30 "$GH" "$@"
+}
 
 slugify() {  # 从文本提取小写 ASCII 词，最多 4 个，用 - 连接；无则输出空
   # 注意：不能在管道中用 head 截断（pipefail 下 SIGPIPE 会静默杀死脚本），先落变量
@@ -98,7 +112,8 @@ cmd_start() {
   else
     # gh issue develop 建好远端分支后会顺手经 HTTPS fetch 一次——网络不通时整条命令失败，
     # 但远端分支与 Issue 关联其实已建成。以 API 核实为准，再改走 SSH 443 拉取。
-    if ! "$GH" issue develop "$n" --base "$BASE" --name "$branch"; then
+    # #140：必须经 gh_git 调用——HTTPS 低速挂住时 gh 不会自己失败，没有时长上限就永远等不到回退
+    if ! gh_git 120 issue develop "$n" --base "$BASE" --name "$branch"; then
       remote_branch_alive "$branch" || die "gh issue develop 失败，且远端分支 $branch 未建成"
       echo "gh issue develop 的本地步骤失败（多为 HTTPS 不通），远端分支已建成，改走 SSH 443 拉取"
       fetch_ssh "+refs/heads/$branch:refs/remotes/origin/$branch" || die "远端分支 $branch 无法拉取到本地"
@@ -167,7 +182,8 @@ cmd_merge() {
   [ -n "$pr" ] || die "分支 $head 没有对应的 PR"
   # gh 合并后会顺手清理本地分支并经 HTTPS 快进 main——网络不通时这部分失败，但远端合并可能已经成功。
   # 所以不看 gh 的退出码，合并是否成功只认 API 查询结果。
-  if ! "$GH" pr merge "$pr" --squash --delete-branch; then
+  # #140：经 gh_git 调用——合并后那次 HTTPS 拉取低速挂住时 gh 同样不会自己失败
+  if ! gh_git 180 pr merge "$pr" --squash --delete-branch; then
     echo "gh pr merge 返回非零，改用 API 核实合并结果…"
   fi
   local state; state=$("$GH" pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid // "")"' 2>/dev/null || true)
