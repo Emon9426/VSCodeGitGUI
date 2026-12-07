@@ -80,6 +80,8 @@ scripts/issue-flow.sh preflight
 > 注：`git commit` 若被 Mimosa 安全门禁拦截，按其提示处理高危项后重试，`--no-verify` 无效。
 >
 > **推送不在脚本里，也不应放进去**：Mimosa 的 Git 门禁按 Bash 命令文本识别 `git push` 才触发扫描，把推送封装进脚本等于绕过安全扫描。推送一律直接执行 `git push`，配方见 §6。
+>
+> 脚本里会拉起本地 git 的 `gh` 调用（`start` 的 `gh issue develop`、`merge` 的 `gh pr merge`）一律经 `gh_git`，带时长上限与低速中断（#140）：本机到 github.com 的 HTTPS 典型故障是低速挂住而不是立刻失败，不设上限的话「失败才回退 SSH 443」永远等不到，无人值守会卡死在这两步。
 
 ## 6. 完整交付：从 Issue 到市场发布
 
@@ -129,7 +131,7 @@ git fetch ssh://git@ssh.github.com:443/Emon9426/VSCodeGitGUI.git "+refs/heads/ma
 **开工前必须满足**（`issue-flow.sh preflight` 检查）：
 
 - 工作区干净，存量改动都已提交并推送；
-- GitHub API 可达，HTTPS 与 SSH 443 至少一条通；
+- GitHub API 可达，HTTPS 与 SSH 443 至少一条通（HTTPS 只低速挂住时，`start` / `merge` 会在各自的时间上限内自动改走 SSH 443）；
 - Mimosa Git 门禁为只报告模式（`MIMOSA_GIT_GATE_MODE=warn`；未设置时执行 `setx MIMOSA_GIT_GATE_MODE warn` 后重启 ZCode）；
 - 市场最新版本可读；
 - 没有与本次改动重叠的开放 PR（提醒项，合并前判断）。
