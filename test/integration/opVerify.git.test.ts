@@ -145,6 +145,54 @@ describe.skipIf(!enabled)('操作后快速校验（Issue #6 后续）', () => {
     expect((await verifier.verify(B, { kind: 'push' }, {}, 'quick')).verdict).toBe('pass');
   }, 30_000);
 
+  it('#115 非当前分支推送：refs/heads/<名>:<上游名> 只推该分支；校验按该分支核对（当前分支的未推送提交不误报）', async () => {
+    const { B } = await mkPair();
+    const runner = new OpRunner(exec);
+    const remoteSha = async (ref: string): Promise<string> =>
+      (await exec.run(B, ['ls-remote', '--heads', 'origin', ref])).stdout.trim().split('\t')[0] ?? '';
+    // dev：已有上游 origin/dev、本地领先 1；main（当前分支）：另有 1 个未推送提交
+    await exec.run(B, ['checkout', '-b', 'dev']);
+    await exec.run(B, ['push', '-u', 'origin', 'dev']);
+    await exec.run(B, ['commit', '--allow-empty', '-m', 'd2']);
+    await exec.run(B, ['checkout', 'main']);
+    await exec.run(B, ['commit', '--allow-empty', '-m', 'm1']);
+    const devTip = (await exec.run(B, ['rev-parse', 'refs/heads/dev'])).stdout.trim();
+    const mainRemoteBefore = await remoteSha('main');
+    const headBefore = await headOf(B);
+
+    const out = await runner.run(
+      B, { kind: 'push', remote: 'origin', branch: 'refs/heads/dev:dev' }, 1, () => undefined,
+      ok => (ok ? 'done' : 'fail'),
+    );
+    expect(out.ok).toBe(true);
+    // 远端 dev 前进到本地 dev 顶端；当前分支 main 没被推、检出的分支没变
+    expect(await remoteSha('dev')).toBe(devTip);
+    expect(await remoteSha('main')).toBe(mainRemoteBefore);
+    expect(await headOf(B)).toBe(headBefore);
+    // 校验按被推送的分支（dev）核对 → pass；当前分支 main 的未推送提交不参与
+    const pushed = await verifier.verify(B, { kind: 'push', remote: 'origin', branch: 'refs/heads/dev:dev' }, {}, 'quick');
+    expect(pushed.verdict).toBe('pass');
+    expect(pushed.ref).toBe('origin/dev');
+    // 对照：当前分支的推送仍按当前分支核对——main 的未推送提交还在 → warn(ahead)（原行为不回归）
+    const current = await verifier.verify(B, { kind: 'push', remote: 'origin', branch: 'HEAD:main' }, {}, 'quick');
+    expect(current.verdict).toBe('warn');
+    expect(current.reason).toBe('ahead');
+    expect(current.n).toBe(1);
+
+    // 无上游的非当前分支：完整源 ref + -u → 远端建同名分支并建立跟踪，当前分支不变
+    await exec.run(B, ['checkout', '-b', 'topic', 'main']);
+    await exec.run(B, ['checkout', 'main']);
+    const out2 = await runner.run(
+      B, { kind: 'push', remote: 'origin', branch: 'refs/heads/topic', setUpstream: true }, 2, () => undefined,
+      ok => (ok ? 'done' : 'fail'),
+    );
+    expect(out2.ok).toBe(true);
+    expect(await remoteSha('topic')).toBe(headBefore);
+    const upstream = (await exec.run(B, ['rev-parse', '--abbrev-ref', 'topic@{u}'])).stdout.trim();
+    expect(upstream).toBe('origin/topic');
+    expect(await headOf(B)).toBe(headBefore);
+  }, 60_000);
+
   it('deep：远端漂移 warn；并行推送（远端前进但包含本地）不误报', async () => {
     const { A, B } = await mkPair();
     // B 未 fetch，A 推新提交 → B 的跟踪引用陈旧 → pull deep 检出漂移

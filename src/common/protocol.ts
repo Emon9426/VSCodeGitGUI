@@ -93,6 +93,10 @@ export interface OpResult {
   stalled?: boolean;
   /** 用户主动取消（#45）：前端走轻量 info 提示，不进「失败」分诊（不诱导重试/不报错误） */
   cancelled?: boolean;
+  /** Issue #115：push 的实际目标（宿主回显）——被拒分诊与「重试」据此区分当前 / 非当前分支。
+   *  不用 webview 侧「最近一次推送」这种会过期的记录：命令面板、提交后询问条、提交并推送
+   *  等入口不经过 runPush，按「最近一次」分诊会把当前分支的被拒误判成别的分支 */
+  push?: { remote: string; branch: string };
 }
 
 /** AI 修复方案步骤（Issue #8 P2）：level 由本地校验器独立判定，不读模型自报 risk */
@@ -135,7 +139,13 @@ export type ExtEvent =
       workFilesW?: number;
       /** 已保存的工程列表 / 当前工作区命中的工程 / 工作区根路径（v0.11） */
       projects?: ProjectInfo[]; activeProjectIds?: string[]; workspaceFolders?: string[] }
-  | { t: 'repoState'; state: RepoState }
+  | {
+    t: 'repoState'; state: RepoState;
+    /** #115：这一帧是「该类型的操作成功后宿主强制补推的落定帧」（快照在操作完成后才开始算）。
+     *  watcher 触发的刷新可能读到操作完成前的状态、又在 opResult 之后才到达——需要「操作之后的状态」
+     *  来做决定的前端逻辑（检出并拉取推送的续接）只认带标记的帧 */
+    settledOp?: OpKind;
+  }
   // 仓库扫描完成（v0.14.7）：ready(reposPending) 之后异步补发发现的仓库列表（空=无 git 仓库/未找到 git）
   | { t: 'reposChanged'; repos: RepoMeta[] }
   | { t: 'commitsAppend'; repoId: string; offset: number; commits: Commit[]; hasMore: boolean }

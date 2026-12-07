@@ -15,6 +15,7 @@
 import { execFile } from 'child_process';
 import type { OpSpec } from './runner';
 import type { GitExecutor } from '../git/executor';
+import { parsePushRef, pushedLocalBranch } from '../common/pushRef';
 
 export type VerifyVerdict = 'pass' | 'warn' | 'unknown' | 'skip';
 export type VerifyDepth = 'quick' | 'deep';
@@ -88,8 +89,12 @@ export class OpVerifier {
           // behind 无关（拉别的分支本就不消上游落后），走专属核对防误报
           if (spec.remote && spec.branch) return this.verifyMergedRef(root, spec.remote, spec.branch);
           return await this.verifySync(root, spec.kind, depth);
-        case 'push':
-          return await this.verifySync(root, spec.kind, depth);
+        case 'push': {
+          // Issue #115：推的是非当前分支（refs/heads/<名>:<上游名>）时按该分支核对——它的领先落后与
+          // 当前分支无关，沿用当前分支会把别支的未推送提交误报成「推送后仍领先」
+          const ref = parsePushRef(spec.branch);
+          return await this.verifySync(root, spec.kind, depth, ref ? pushedLocalBranch(ref) : undefined);
+        }
         case 'commit':
           return judgeHeadChanged(ctx.headBefore, await this.headSha(root));
         case 'reset':
@@ -123,16 +128,18 @@ export class OpVerifier {
     }
   }
 
-  /** pull/push：领先落后探针（+ deep 的 ls-remote 远端真身比对） */
-  private async verifySync(root: string, kind: 'pull' | 'push', depth: VerifyDepth): Promise<VerifyResult> {
-    const branch = await this.currentBranch(root);
+  /** pull/push：领先落后探针（+ deep 的 ls-remote 远端真身比对）。
+   *  pushed（Issue #115）：非当前分支的推送按该分支核对；缺省 = 当前分支 */
+  private async verifySync(root: string, kind: 'pull' | 'push', depth: VerifyDepth, pushed?: string): Promise<VerifyResult> {
+    const branch = pushed ?? await this.currentBranch(root);
     if (!branch) return { verdict: 'skip' };   // detached / 异常：无从核对上游
+    if (!BRANCH_RE.test(branch)) return { verdict: 'unknown' };   // 分支名不在探针白名单内：fail-open，不探
     const track = await this.trackOf(root, branch);
     const verdict = judgeByTrack(kind, track);
     if (depth !== 'deep' || !track.upstream) return { ...verdict, ref: track.upstream };
     // deep：远端真身比对（fetch 路径陈旧 / 并行推送检测；失败 fail-open）。
     // warn 与 unknown 均如实采纳——deep 开启即期望远端确认，确认不了不能谎报 pass
-    const drift = await this.remoteDrift(root, kind, branch);
+    const drift = await this.remoteDrift(root, kind, branch, pushed);
     if (drift) return drift;
     return { ...verdict, ref: track.upstream };
   }
@@ -156,8 +163,9 @@ export class OpVerifier {
     }
   }
 
-  /** ls-remote 比对：远端引用与本地视角（pull=跟踪引用 / push=HEAD）不一致 → 警示 */
-  private async remoteDrift(root: string, kind: 'pull' | 'push', branch: string): Promise<VerifyResult | undefined> {
+  /** ls-remote 比对：远端引用与本地视角（pull=跟踪引用 / push=被推送的本地分支顶端）不一致 → 警示。
+   *  pushed（Issue #115）：非当前分支的推送比对该分支顶端；缺省 = HEAD */
+  private async remoteDrift(root: string, kind: 'pull' | 'push', branch: string, pushed?: string): Promise<VerifyResult | undefined> {
     if (!BRANCH_RE.test(branch)) return undefined;
     const remote = await this.run(root, ['config', '--get', `branch.${branch}.remote`], 4000);
     const merge = await this.run(root, ['config', '--get', `branch.${branch}.merge`], 4000);
@@ -174,14 +182,16 @@ export class OpVerifier {
       if (local && local !== remoteSha) return { verdict: 'warn', reason: 'remoteDrift', ref: short };
       return undefined;
     }
-    // push：远端应包含本地 HEAD。三段判定——相同即无漂移；远端 sha 本地可知则 merge-base
+    // push：远端应包含被推送的本地分支顶端（当前分支 = HEAD；非当前分支 = refs/heads/<名>，Issue #115）。
+    // 三段判定——相同即无漂移；远端 sha 本地可知则 merge-base
     // 判包含（不可包含=改写/推错 → warn）；本地不可知（并行推送且未 fetch，对象不在本地）
     // 无法判包含 → 诚实降级 unknown（不打扰，与 fail-open 哲学一致）
-    const head = await this.headSha(root);
-    if (remoteSha === head) return undefined;
+    const localTip = pushed ? await this.revSha(root, 'refs/heads/' + pushed) : await this.headSha(root);
+    if (!localTip) return { verdict: 'unknown' };
+    if (remoteSha === localTip) return undefined;
     const known = await this.run(root, ['cat-file', '-e', remoteSha], 4000);
     if (!known.ok) return { verdict: 'unknown' };
-    const anc = await this.run(root, ['merge-base', '--is-ancestor', head, remoteSha], 4000);
+    const anc = await this.run(root, ['merge-base', '--is-ancestor', localTip, remoteSha], 4000);
     if (!anc.ok) return { verdict: 'warn', reason: 'remoteDrift', ref: short };
     return undefined;
   }
