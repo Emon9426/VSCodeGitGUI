@@ -280,7 +280,7 @@ function handOver(name) {
   const name = process.argv[2];
   const build = BUILDS[name];
   if (!build) {
-    console.error('用法: node test/e2e/gb-e2e-env.js <scenario>    场景: 64（Issue #64 文件页跟随）、9（Issue #9 多选批量）');
+    console.error('用法: node test/e2e/gb-e2e-env.js <scenario>    场景见文件头注释: ' + Object.keys(BUILDS).join(' / '));
     process.exit(2);
   }
   const stale = staleBuild();

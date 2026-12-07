@@ -24,17 +24,26 @@
 <script src="../../out/webview.js"></script>
 <script>
 /**
- * Issue #115 侧栏「推送此分支」所见即所得（右键哪行推哪行）及其推送链语义对齐：
+ * Issue #115 侧栏「推送此分支」所见即所得（右键哪行推哪行）及其推送链语义对齐。
+ * 独立评审（2026-12-08）后补的时序与回归用例一并在此：
  *  T1 非当前分支 dev（有上游）→ op:push {remote, branch:'refs/heads/dev:dev'}，无中间弹窗
  *  T2 当前分支 main 行 → op:push {branch:'HEAD:main'}（与工具栏 Push 同路，#14 形态不变）
  *  T3 无上游分支 topic → 确认框文案带分支名 → 确认后 op:push {branch:'refs/heads/topic', setUpstream:true}
  *  T4 落后上游的分支 stale → 确认框按钮「检出并拉取推送」，不发 op:push；点击 → op:checkout {ref:'stale'}
- *  T5 检出成功（repoState 回推 HEAD=stale）→ 自动 op:pull；pull 完成 + 干净 workState → 自动续推 HEAD:stale
- *  T6 检出失败（opResult !ok）→ 之后 repoState 的 HEAD 未变，不发 op:pull（链条作废）
+ *  T5 续接只认落定帧：检出进行中 / opResult 之后到达的旧快照（HEAD 未变）既不续接也不作废；
+ *     带 settledOp=checkout 且 HEAD=stale 的那一帧才续接 op:pull；pull 完成 + 干净 workState → 自动续推
+ *  T5b 检出成功但落定帧的 HEAD 是别的分支（期间另有检出）→ 作废；之后再来的落定帧也不续接
+ *  T5c 队列里更早的一次检出：它的 opResult 与落定帧不误作废本链条
+ *  T6 检出失败（opResult !ok）→ 之后即使出现「HEAD=目标分支」的落定帧也不续接（非恒真）
  *  T7 非当前分支被拒（fetch first）——即使 autoPullOnReject 开启：通知只给「检出并拉取推送」，
  *     没有「拉取并推送 / 以后自动」，也不自动 op:pull；点击 → op:checkout {ref:'dev'}
- *  T8 非当前分支推送失败（非被拒）→「重试」仍推 refs/heads/dev:dev，不退回推当前分支
- *  T9 对照：当前分支被拒 + autoPullOnReject 开启 → 不弹通知、自动 op:pull（#106 行为不回归）
+ *  T7b 评审 P1：之后经别的入口（命令面板 / 提交后询问条，opResult 回显目标）推当前分支被拒 →
+ *     仍按当前分支处理（自动 op:pull），不被之前那次非当前分支的推送带偏
+ *  T8 非当前分支推送失败（非被拒）→「重试」仍走该分支（refs/heads/dev:dev），不退回推当前分支
+ *  T8b 当前分支推送失败 →「重试」推当前分支（HEAD:main）
+ *  T11 分离 HEAD + 无上游 → 确认后源端是 HEAD（不是字面量 'undefined'）
+ *  T10 评审 P2：侧栏切仓库——A 库挂起的续推意图作废（B 库的干净 workState 不触发自动推送）；
+ *      旧通知的「拉取并推送」不在 B 库执行
  */
 (async () => {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -54,9 +63,13 @@
     aiLearnFromHistory: false, aiUseWorkspaceInstructions: false, commitClearMessage: true,
     commitPushAfter: false, startView: 'graph', autoPullOnReject: false,
   };
+  const setAutoPull = async (on) => {
+    window.__send({ t: 'configChanged', config: { ...config, autoPullOnReject: on }, language: 'zh-CN' });
+    await twoFrames(); await sleep(60);
+  };
   window.__send({
     t: 'ready', config,
-    repos: [{ id: 'r1', name: 'demo', root: 'D:/demo' }],
+    repos: [{ id: 'r1', name: 'demo', root: 'D:/demo' }, { id: 'r2', name: 'two', root: 'D:/two' }],
     language: 'zh-CN', colWidths: undefined, selectedSha: undefined, version: 'e2e',
   });
   await twoFrames();
@@ -69,33 +82,33 @@
     committer: { name: 'e2e', email: 'e2e@test', date: '2026-12-07T10:00:00+08:00' },
     subject: 'C' + i, body: '', refs: [],
   });
-  /** 推送夹具状态：headBranch 决定哪一行是当前分支 */
-  const sendState = async (headBranch) => {
-    const br = (name, extra) => ({ name, fullName: 'refs/heads/' + name, sha: sha('a'), subject: 's-' + name, isHead: name === headBranch, ...extra });
+  /** 推送夹具状态：headBranch 决定哪一行是当前分支；extra 透传 settledOp 等帧级标记 */
+  const sendState = async (headBranch, extra = {}, repoId = 'r1') => {
+    const br = (name, x) => ({ name, fullName: 'refs/heads/' + name, sha: sha('a'), subject: 's-' + name, isHead: name === headBranch, ...x });
+    const two = repoId === 'r2';
     window.__send({
       t: 'repoState',
       state: {
-        repoId: 'r1',
+        repoId,
         head: { sha: sha('a'), branch: headBranch, detached: false },
-        branches: [
-          br('main', { upstream: 'origin/main' }),
-          br('dev', { upstream: 'origin/dev', ahead: 2 }),
-          br('stale', { upstream: 'origin/stale', ahead: 1, behind: 2 }),
-          br('topic', {}),
-        ],
-        remotes: [{ name: 'origin', branches: [rb('main'), rb('dev'), rb('stale')] }],
+        branches: two
+          ? [br('r2main', { upstream: 'origin/r2main' })]
+          : [br('main', { upstream: 'origin/main' }), br('dev', { upstream: 'origin/dev', ahead: 2 }),
+             br('stale', { upstream: 'origin/stale', ahead: 1, behind: 2 }), br('topic', {})],
+        remotes: [{ name: 'origin', branches: two ? [] : [rb('main'), rb('dev'), rb('stale')] }],
         tags: [],
         status: { dirtyCount: 0 },
         filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
         commits: Array.from({ length: 3 }, (_, i) => commit(i)), commitsLoaded: 3, hasMore: false, stateVersion: 1,
       },
+      ...extra,
     });
     await twoFrames(); await sleep(120);
   };
-  const sendWork = async () => {
+  const sendWork = async (repoId = 'r1') => {
     window.__send({
       t: 'workState',
-      state: { repoId: 'r1', staged: [], unstaged: [], conflicts: [], dirtyCount: 0, merging: false, mergeActive: false, headShortSha: 'aaaaaaa', headSubject: 's', headDate: '' },
+      state: { repoId, staged: [], unstaged: [], conflicts: [], dirtyCount: 0, merging: false, mergeActive: false, headShortSha: 'aaaaaaa', headSubject: 's', headDate: '' },
     });
     await twoFrames(); await sleep(60);
   };
@@ -107,7 +120,7 @@
   const sentCount = () => window.__sent.length;
   const rowOf = (name) => [...document.querySelectorAll('.gg-side-item.branch')]
     .find(r => (r.querySelector('.gg-side-name')?.textContent || '') === name);
-  /** 侧栏分支行右键 → 点菜单项；返回是否找到行与菜单项 */
+  /** 侧栏分支行右键 → 点菜单项；返回 'ok' 或失败原因 */
   const ctxClick = async (name, label) => {
     const row = rowOf(name);
     if (!row) return 'NO_ROW:' + name;
@@ -121,15 +134,26 @@
   };
   const pushThis = (name) => ctxClick(name, '推送此分支');
   const modal = () => [...document.querySelectorAll('.gg-modal-overlay')].pop();
-  const clearNotifs = () => { document.querySelectorAll('.gg-notif').forEach(n => n.remove()); };
+  const modalBtn = () => modal()?.querySelector('.gg-modal-btns .gg-btn.primary');
+  const clearNotifs = () => { document.querySelectorAll('.gg-notif, .gg-toast').forEach(n => n.remove()); };
   const errorNotif = () => [...document.querySelectorAll('.gg-notif.error')].pop();
   const notifBtns = (n) => [...(n?.querySelectorAll('.gg-notif-acts button') ?? [])].map(b => (b.textContent || '').trim());
+  // toast() 是 notify() 的兼容入口：DOM 落在 .gg-notif.<level>（没有 .gg-toast 类）
+  const warnToasts = () => [...document.querySelectorAll('.gg-notif.warn .gg-notif-title')].map(t => (t.textContent || '').trim()).join('|');
   const REJECTED = "! [rejected]        dev -> dev (fetch first)\nerror: failed to push some refs to 'origin'\nhint: Updates were rejected because the remote contains work that you do not have locally.";
+  const NETWORK_FAIL = "fatal: unable to access 'https://example.invalid/': Could not resolve host";
   const opDone = async (opId, kind, extra) => {
     window.__send({ t: 'opProgress', opId, kind, text: '' });
     await twoFrames();
     window.__send({ t: 'opResult', opId, kind, ok: true, ...extra });
     await twoFrames(); await sleep(80);
+  };
+  /** 模拟宿主的一次失败推送：opProgress → opResult(!ok)，带宿主回显的推送目标 */
+  const pushFails = async (opId, target, outputTail) => {
+    window.__send({ t: 'opProgress', opId, kind: 'push', text: '' });
+    await twoFrames();
+    window.__send({ t: 'opResult', opId, kind: 'push', ok: false, message: 'Push 失败', outputTail, push: target });
+    await twoFrames(); await sleep(120);
   };
 
   // ---------- T1：非当前分支直接推该分支 ----------
@@ -140,7 +164,7 @@
   ok('T1-refspec', window.__sent.length > n0 && !!t1 && t1.args.remote === 'origin' && t1.args.branch === 'refs/heads/dev:dev' && !t1.args.setUpstream,
     JSON.stringify(t1?.args));
   ok('T1-no-modal', !modal());
-  ok('T1-head-push-only', sentOf('op:push').length === 1 && sentOf('op:push')[0].args.branch !== 'HEAD:main');
+  ok('T1-only-one-push', sentOf('op:push').length === 1 && sentOf('op:push')[0].args.branch !== 'HEAD:main');
 
   // ---------- T2：当前分支行与工具栏同路 ----------
   r = await pushThis('main');
@@ -154,115 +178,220 @@
   ok('T3-confirm-shown', r === 'ok' && !!m3 && (m3.querySelector('.gg-modal-text')?.textContent || '').includes('topic')
     && /没有上游/.test(m3.querySelector('.gg-modal-text')?.textContent || ''), m3?.querySelector('.gg-modal-text')?.textContent);
   ok('T3-no-rpc-before-confirm', sentCount() === n0);
-  m3?.querySelector('.gg-modal-btns .gg-btn.primary')?.click();
+  modalBtn()?.click();
   await twoFrames(); await sleep(80);
   const t3 = last('op:push');
   ok('T3-set-upstream-refspec', t3?.args.branch === 'refs/heads/topic' && t3?.args.setUpstream === true && t3?.args.remote === 'origin', JSON.stringify(t3?.args));
+  await opDone(1, 'push');   // 收掉 T3 的推送（清 activeOps）
 
   // ---------- T4：落后上游的非当前分支 → 「检出并拉取推送」 ----------
-  await opDone(1, 'push');   // 收掉 T3 的推送（清 activeOps）
   n0 = sentCount();
   r = await pushThis('stale');
-  const m4 = modal();
-  const txt4 = m4?.querySelector('.gg-modal-text')?.textContent || '';
-  const btn4 = (m4?.querySelector('.gg-modal-btns .gg-btn.primary')?.textContent || '').trim();
-  ok('T4-behind-dialog', r === 'ok' && /远端有新提交/.test(m4?.querySelector('.gg-modal-title')?.textContent || '')
+  const txt4 = modal()?.querySelector('.gg-modal-text')?.textContent || '';
+  ok('T4-behind-dialog', r === 'ok' && /远端有新提交/.test(modal()?.querySelector('.gg-modal-title')?.textContent || '')
     && txt4.includes('stale') && txt4.includes('2') && /不是当前分支/.test(txt4), txt4);
-  ok('T4-button-label', btn4 === '检出并拉取推送', btn4);
+  ok('T4-button-label', (modalBtn()?.textContent || '').trim() === '检出并拉取推送', modalBtn()?.textContent);
   ok('T4-no-push-rpc', sentCount() === n0);
-  m4?.querySelector('.gg-modal-btns .gg-btn.primary')?.click();
+  modalBtn()?.click();
   await twoFrames(); await sleep(80);
-  const t4 = last('op:checkout');
-  ok('T4-checkout-dispatched', t4?.args?.ref === 'stale' && sentOf('op:checkout').length === 1, JSON.stringify(t4?.args));
+  ok('T4-checkout-dispatched', last('op:checkout')?.args?.ref === 'stale' && sentOf('op:checkout').length === 1, JSON.stringify(last('op:checkout')?.args));
 
-  // ---------- T5：检出成功 → 自动拉取 → 完成后自动续推当前分支 ----------
-  window.__send({ t: 'opProgress', opId: 2, kind: 'checkout', text: '' });
-  await twoFrames();
+  // ---------- T5：续接只认落定帧 ----------
+  const pulls0 = sentOf('op:pull').length;
   n0 = sentCount();
-  await sendState('main');   // 检出进行中到达的刷新（HEAD 未变）：不得续接、不得作废
-  ok('T5-mid-checkout-no-pull', sentCount() === n0 && sentOf('op:pull').length === 0);
+  await sendState('main');                                                    // (a) opProgress 之前到达的刷新
+  window.__send({ t: 'opProgress', opId: 2, kind: 'checkout', text: '' });
+  await twoFrames(); await sleep(40);
+  await sendState('main');                                                    // (b) 检出进行中的非落定帧（HEAD 未变）
+  ok('T5a-in-flight-frames-neutral', sentCount() === n0 && sentOf('op:pull').length === pulls0);
   window.__send({ t: 'opResult', opId: 2, kind: 'checkout', ok: true });
-  await twoFrames(); await sleep(60);
-  await sendState('stale');
-  const t5a = last('op:pull');
-  ok('T5-auto-pull-after-checkout', sentOf('op:pull').length === 1 && t5a?.args?.strategy === 'merge', JSON.stringify(t5a?.args));
+  await twoFrames(); await sleep(40);
+  await sendState('main');                                                    // (c) opResult 之后才到的旧快照（评审 P2-2）——不能作废
+  ok('T5b-stale-frame-after-opResult-keeps-chain', sentOf('op:pull').length === pulls0);
+  await sendState('stale', { settledOp: 'checkout' });                        // (d) 落定帧：HEAD 已是目标分支
+  ok('T5c-settled-frame-continues', sentOf('op:pull').length === pulls0 + 1, 'pull=' + sentOf('op:pull').length);
   await opDone(3, 'pull');
   n0 = sentCount();
   await sendWork();
-  const t5b = last('op:push');
-  ok('T5-auto-push-after-clean-pull', sentCount() > n0 && t5b?.args?.branch === 'HEAD:stale', JSON.stringify(t5b?.args));
+  ok('T5d-auto-push-after-clean-pull', sentCount() > n0 && last('op:push')?.args?.branch === 'HEAD:stale', JSON.stringify(last('op:push')?.args));
   await opDone(4, 'push');
 
-  // ---------- T6：检出失败 → 链条作废 ----------
+  // ---------- T5e：检出成功但落定帧的 HEAD 是别的分支 → 作废，之后也不再续接 ----------
   await sendState('main');
-  n0 = sentCount();
-  r = await pushThis('stale');
-  modal()?.querySelector('.gg-modal-btns .gg-btn.primary')?.click();
+  let p0 = sentOf('op:pull').length;
+  await pushThis('stale');
+  modalBtn()?.click();
   await twoFrames(); await sleep(80);
   window.__send({ t: 'opProgress', opId: 5, kind: 'checkout', text: '' });
   await twoFrames();
-  window.__send({ t: 'opResult', opId: 5, kind: 'checkout', ok: false, message: 'Your local changes would be overwritten' });
-  await twoFrames(); await sleep(60);
+  window.__send({ t: 'opResult', opId: 5, kind: 'checkout', ok: true });
+  await twoFrames(); await sleep(40);
+  await sendState('dev', { settledOp: 'checkout' });
+  ok('T5e-other-head-aborts', sentOf('op:pull').length === p0);
+  await sendState('stale', { settledOp: 'checkout' });
+  ok('T5f-no-late-continuation', sentOf('op:pull').length === p0, 'pull=' + sentOf('op:pull').length);
+
+  // ---------- T5g：队列里更早的一次检出——其结果与落定帧不误作废本链条 ----------
   await sendState('main');
-  ok('T6-checkout-failed-aborts-chain', r === 'ok' && sentOf('op:pull').length === 1, 'pull=' + sentOf('op:pull').length);
+  p0 = sentOf('op:pull').length;
+  await pushThis('stale');
+  modalBtn()?.click();
+  await twoFrames(); await sleep(80);
+  window.__send({ t: 'opProgress', opId: 7, kind: 'checkout', text: '' });     // 本链条的检出
+  await twoFrames();
+  window.__send({ t: 'opResult', opId: 6, kind: 'checkout', ok: true });       // 更早那次的成功
+  await twoFrames(); await sleep(40);
+  await sendState('dev', { settledOp: 'checkout' });                          // 更早那次的落定帧
+  ok('T5g-earlier-checkout-neutral', sentOf('op:pull').length === p0);
+  window.__send({ t: 'opResult', opId: 7, kind: 'checkout', ok: true });
+  await twoFrames(); await sleep(40);
+  await sendState('stale', { settledOp: 'checkout' });
+  ok('T5h-own-settled-frame-continues', sentOf('op:pull').length === p0 + 1, 'pull=' + sentOf('op:pull').length);
+  window.__send({ t: 'opProgress', opId: 8, kind: 'pull', text: '' });
+  await twoFrames();
+  window.__send({ t: 'opResult', opId: 8, kind: 'pull', ok: false, message: 'x' });   // 收尾：不让链走到推送
+  await twoFrames(); await sleep(40);
+  await sendWork();
   clearNotifs();
 
-  // ---------- T7：非当前分支被拒——autoPullOnReject 开启也不自动化 ----------
-  window.__send({ t: 'configChanged', config: { ...config, autoPullOnReject: true }, language: 'zh-CN' });
-  await twoFrames(); await sleep(60);
-  n0 = sentCount();
-  r = await pushThis('dev');
-  window.__send({ t: 'opProgress', opId: 6, kind: 'push', text: '' });
+  // ---------- T6：检出失败 → 之后出现 HEAD=目标分支的落定帧也不续接（非恒真） ----------
+  await sendState('main');
+  p0 = sentOf('op:pull').length;
+  await pushThis('stale');
+  modalBtn()?.click();
+  await twoFrames(); await sleep(80);
+  window.__send({ t: 'opProgress', opId: 9, kind: 'checkout', text: '' });
   await twoFrames();
-  window.__send({ t: 'opResult', opId: 6, kind: 'push', ok: false, message: 'Push 失败', outputTail: REJECTED });
-  await twoFrames(); await sleep(120);
+  window.__send({ t: 'opResult', opId: 9, kind: 'checkout', ok: false, message: 'Your local changes would be overwritten' });
+  await twoFrames(); await sleep(60);
+  await sendState('stale', { settledOp: 'checkout' });       // 之后用户自己检出 stale 成功
+  ok('T6-checkout-failed-aborts-chain', sentOf('op:pull').length === p0, 'pull=' + sentOf('op:pull').length);
+  clearNotifs();
+
+  // ---------- T11：分离 HEAD + 无上游 → 源端 HEAD（不是字面量 'undefined'） ----------
+  {
+    window.__send({
+      t: 'repoState',
+      state: {
+        repoId: 'r1',
+        head: { sha: sha('a'), branch: undefined, detached: true },
+        branches: [{ name: 'main', fullName: 'refs/heads/main', sha: sha('a'), subject: 's' }],
+        remotes: [{ name: 'origin', branches: [] }], tags: [], status: { dirtyCount: 0 },
+        filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
+        commits: [], commitsLoaded: 0, hasMore: false, stateVersion: 1,
+      },
+    });
+    await twoFrames(); await sleep(120);
+  }
+  n0 = sentCount();
+  document.querySelector('.gg-tb-btn[data-kind="push"]')?.click();
+  await twoFrames(); await sleep(80);
+  modalBtn()?.click();
+  await twoFrames(); await sleep(80);
+  ok('T11-detached-no-upstream-pushes-HEAD', last('op:push')?.args?.branch === 'HEAD' && last('op:push')?.args?.setUpstream === true
+    && sentCount() > n0, JSON.stringify(last('op:push')?.args));
+  await opDone(20, 'push');
+  await sendState('main');
+
+  // ---------- T7：非当前分支被拒——autoPullOnReject 开启也不自动化 ----------
+  await setAutoPull(true);
+  r = await pushThis('dev');
+  p0 = sentOf('op:pull').length;
+  await pushFails(21, { remote: 'origin', branch: 'refs/heads/dev:dev' }, REJECTED);
   const n7 = errorNotif();
   const b7 = notifBtns(n7);
   const body7 = n7?.querySelector('.gg-notif-body')?.textContent || '';
   ok('T7-rejected-notification', r === 'ok' && !!n7 && /推送被拒绝/.test(n7.querySelector('.gg-notif-title')?.textContent || '')
     && body7.includes('dev') && /不是当前分支/.test(body7), body7);
   ok('T7-single-action', b7.length === 1 && b7[0] === '检出并拉取推送', b7.join('|'));
-  ok('T7-no-auto-pull', sentOf('op:pull').length === 1 && last('op:push')?.args?.branch === 'refs/heads/dev:dev', JSON.stringify(last('op:push')?.args));
+  ok('T7-no-auto-pull', sentOf('op:pull').length === p0, 'pull=' + sentOf('op:pull').length);
   n7?.querySelector('.gg-notif-acts button')?.click();
   await twoFrames(); await sleep(80);
   ok('T7-checkout-dispatched', last('op:checkout')?.args?.ref === 'dev', JSON.stringify(last('op:checkout')?.args));
-  window.__send({ t: 'opProgress', opId: 7, kind: 'checkout', text: '' });
+  window.__send({ t: 'opProgress', opId: 22, kind: 'checkout', text: '' });
   await twoFrames();
-  window.__send({ t: 'opResult', opId: 7, kind: 'checkout', ok: false, message: 'aborted' });   // 收尾：不再往下走链
+  window.__send({ t: 'opResult', opId: 22, kind: 'checkout', ok: false, message: 'aborted' });   // 收尾：不再往下走链
   await twoFrames(); await sleep(60);
   clearNotifs();
 
-  // ---------- T8：非当前分支推送失败 →「重试」仍推该分支 ----------
+  // ---------- T7b（评审 P1）：之后别的入口推当前分支被拒 → 仍按当前分支处理 ----------
+  p0 = sentOf('op:pull').length;
+  await pushFails(23, { remote: 'origin', branch: 'main' }, REJECTED);     // 命令面板 / 无上游建分支形态：纯分支名
+  ok('T7b-palette-current-branch-auto-pull', sentOf('op:pull').length === p0 + 1 && !errorNotif(), 'pull=' + sentOf('op:pull').length);
+  window.__send({ t: 'opProgress', opId: 24, kind: 'pull', text: '' });
+  await twoFrames();
+  window.__send({ t: 'opResult', opId: 24, kind: 'pull', ok: false, message: 'x' });
+  await twoFrames(); await sleep(60);
+  await sendWork();
+  clearNotifs();                                                   // 清掉上面这次模拟的「Pull 失败」常驻通知
+  p0 = sentOf('op:pull').length;
+  await pushFails(25, { remote: 'origin', branch: 'HEAD:main' }, REJECTED);   // 提交后询问条形态
+  ok('T7c-commitbar-current-branch-auto-pull', sentOf('op:pull').length === p0 + 1 && !errorNotif(), 'pull=' + sentOf('op:pull').length);
+  window.__send({ t: 'opProgress', opId: 26, kind: 'pull', text: '' });
+  await twoFrames();
+  window.__send({ t: 'opResult', opId: 26, kind: 'pull', ok: false, message: 'x' });
+  await twoFrames(); await sleep(60);
+  await sendWork();
+  clearNotifs();
+
+  // ---------- T8：非当前分支推送失败 →「重试」仍走该分支 ----------
   n0 = sentCount();
   r = await pushThis('dev');
   const t8a = last('op:push');
-  window.__send({ t: 'opProgress', opId: 8, kind: 'push', text: '' });
-  await twoFrames();
-  window.__send({ t: 'opResult', opId: 8, kind: 'push', ok: false, message: 'Push 失败', outputTail: "fatal: unable to access 'https://example.invalid/': Could not resolve host" });
-  await twoFrames(); await sleep(120);
+  await pushFails(27, { remote: 'origin', branch: 'refs/heads/dev:dev' }, NETWORK_FAIL);
   const n8 = errorNotif();
-  const b8 = notifBtns(n8);
   const retry = [...(n8?.querySelectorAll('.gg-notif-acts button') ?? [])].find(x => (x.textContent || '').trim() === '重试');
-  ok('T8-retry-offered', r === 'ok' && !!retry, b8.join('|'));
+  ok('T8-retry-offered', r === 'ok' && !!retry, notifBtns(n8).join('|'));
   retry?.click();
   await twoFrames(); await sleep(80);
   const t8b = last('op:push');
-  // 带该 refspec 的推送共 4 次：T1、T7、T8 首次、T8 重试
-  ok('T8-retry-keeps-target', t8a?.args?.branch === 'refs/heads/dev:dev' && t8b?.args?.branch === 'refs/heads/dev:dev'
+  // 带该 refspec 的推送：T1、T7、T8 首次、T8 重试
+  ok('T8-retry-keeps-branch', t8a?.args?.branch === 'refs/heads/dev:dev' && t8b?.args?.branch === 'refs/heads/dev:dev'
     && t8b?.args?.remote === 'origin' && sentOf('op:push').filter(m => m.args?.branch === 'refs/heads/dev:dev').length === 4,
     JSON.stringify(t8b?.args));
   clearNotifs();
 
-  // ---------- T9 对照：当前分支被拒 + autoPullOnReject 开 → 自动拉取 ----------
+  // ---------- T8b：当前分支推送失败 →「重试」推当前分支 ----------
+  await pushFails(28, { remote: 'origin', branch: 'HEAD:main' }, NETWORK_FAIL);
+  [...(errorNotif()?.querySelectorAll('.gg-notif-acts button') ?? [])].find(x => (x.textContent || '').trim() === '重试')?.click();
+  await twoFrames(); await sleep(80);
+  ok('T8b-retry-current-branch', last('op:push')?.args?.branch === 'HEAD:main', JSON.stringify(last('op:push')?.args));
+  clearNotifs();
+  await opDone(29, 'push');
+
+  // ---------- T10（评审 P2）：侧栏切仓库——A 库的续推意图作废，旧通知的动作不在 B 库执行 ----------
+  await setAutoPull(false);
+  await sendState('main');
+  document.querySelector('.gg-tb-btn[data-kind="push"]')?.click();
+  await twoFrames(); await sleep(80);
+  await pushFails(30, { remote: 'origin', branch: 'HEAD:main' }, REJECTED);
+  const notifA = errorNotif();                                      // A 库的被拒通知（常驻）
+  const pullBtnA = () => [...(notifA?.querySelectorAll('.gg-notif-acts button') ?? [])].find(x => (x.textContent || '').trim() === '拉取并推送');
+  ok('T10a-rejected-notification', !!notifA && !!pullBtnA(), notifBtns(notifA).join('|'));
+  pullBtnA()?.click();                                              // A 库：拉取并推送（pull 在途，续推意图挂起）
+  await twoFrames(); await sleep(80);
+  p0 = sentOf('op:pull').length;
+  ok('T10b-chain-armed', p0 > 0, 'pull=' + p0);
+  // 再造一条 A 库的、没点过的失败通知（普通失败 → 「重试」），用来验证切仓库后的动作守卫
+  await pushFails(31, { remote: 'origin', branch: 'HEAD:main' }, NETWORK_FAIL);
+  const notifRetryA = errorNotif();
+  const retryA = [...(notifRetryA?.querySelectorAll('.gg-notif-acts button') ?? [])].find(x => (x.textContent || '').trim() === '重试');
+  ok('T10b2-retry-notification-in-A', !!retryA, notifBtns(notifRetryA).join('|'));
+  const pushes0 = sentOf('op:push').length;
+  const sel = document.querySelector('.gg-repo-sel');
+  ok('T10c-repo-select-present', !!sel && [...(sel?.options ?? [])].some(o => o.value === 'r2'), sel ? [...sel.options].map(o => o.value).join(',') : 'none');
+  if (sel) { sel.value = 'r2'; sel.dispatchEvent(new Event('change', { bubbles: true })); }   // 侧栏切到 B（S.repoId 先行更新）
+  await twoFrames(); await sleep(80);
+  ok('T10d-select-repo-rpc', window.__sent.some(m => m && m.cmd === 'selectRepo' && m.args?.repoId === 'r2'));
+  await sendState('r2main', {}, 'r2');
   n0 = sentCount();
-  r = await pushThis('main');
-  const t9 = last('op:push');
-  window.__send({ t: 'opProgress', opId: 9, kind: 'push', text: '' });
-  await twoFrames();
-  window.__send({ t: 'opResult', opId: 9, kind: 'push', ok: false, message: 'Push 失败', outputTail: REJECTED });
-  await twoFrames(); await sleep(120);
-  ok('T9-head-rejected-auto-pull', r === 'ok' && t9?.args?.branch === 'HEAD:main' && sentOf('op:pull').length === 2 && !errorNotif(),
-    'pull=' + sentOf('op:pull').length);
+  await sendWork('r2');                                             // B 库干净：A 库挂起的续推意图不得在这里触发自动推送
+  ok('T10e-no-auto-push-in-other-repo', sentCount() === n0, JSON.stringify(window.__sent.slice(n0).map(m => m.cmd)));
+  retryA?.click();                                                  // A 库旧通知的「重试」：不在 B 库执行
+  await twoFrames(); await sleep(80);
+  ok('T10f-old-notification-guarded', sentOf('op:push').length === pushes0 && /另一个仓库/.test(warnToasts()),
+    'push=' + (sentOf('op:push').length - pushes0) + ' toast=' + warnToasts());
+  clearNotifs();
 
   finish(fails.length ? 'FAIL:' + fails.join('|') : 'PASS');
 })();

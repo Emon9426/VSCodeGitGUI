@@ -8,8 +8,9 @@
  *                                      而 HEAD 是符号引用、只能代表当前分支，所以源端写完整 ref
  *
  * 宿主入口按白名单校验后再交给 execFile 参数数组（纵深防御）：refspec 两段都不得以 `-` 开头
- * （否则 git 会把它当选项解析——名为 `--all` / `--mirror` 的本地分支是合法分支名）、不得含空白与
- * 控制字符、目标段不得为空（`a:` 在 git 里是删除远端分支）。
+ * （否则 git 会把它当选项解析——名为 `--all` / `--mirror` 的本地分支是合法分支名）、不得以 `+` 开头
+ * （refspec 里的强推标记，强推只能走 forceWithLease 开关）、不得含空白与控制字符、目标段不得为空
+ * （`a:` 在 git 里是删除远端分支）。
  */
 
 export interface PushRef {
@@ -21,9 +22,11 @@ export interface PushRef {
 
 const LOCAL_PREFIX = 'refs/heads/';
 
-/** 分支名 / 远端名的安全形态：非空、不以 - 开头、无空白与控制字符、长度有界 */
+/** 分支名 / 远端名的安全形态：非空、不以 - 或 + 开头、无空白与控制字符、长度有界。
+ *  `-` 开头会被 git 当选项解析（名为 --all / --mirror 的本地分支是合法分支名）；
+ *  `+` 开头在 refspec 里是强制推送（`+refs/heads/x:x`），强推只能走专门的 forceWithLease 开关 */
 export function safeRefPart(s: string): boolean {
-  return !!s && s.length <= 200 && !s.startsWith('-') && !/[\s\x00-\x1f\x7f]/.test(s);
+  return !!s && s.length <= 200 && !s.startsWith('-') && !s.startsWith('+') && !/[\s\x00-\x1f\x7f]/.test(s);
 }
 
 /** 解析 `op:push` 的 branch；任何一段不合法都返回 undefined（调用方拒绝执行） */

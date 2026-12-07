@@ -34,8 +34,9 @@ export interface App {
   /** Issue #115：侧栏「推送此分支」——按分支名从当前状态解析，右键哪行推哪行；恰为当前分支时
    *  与工具栏 Push 同路，非当前分支走 runPush 的 branch 显式路径 */
   pushBranch(name: string): void;
-  /** Issue #115：推送失败后的「重试」沿用最近一次推送目标——非当前分支的推送不能退回推当前分支 */
-  repeatPush(): void;
+  /** Issue #115：推送失败后的「重试」——target 是该次失败的 opResult 回显的推送目标；非当前分支
+   *  的推送不能被重试成当前分支（当前分支 / 无目标时沿用原行为 runPush） */
+  repeatPush(target?: { remote: string; branch: string }): void;
   runRefresh(): void;
   cancelOp(opId: number): void;
   openSettings(): void;

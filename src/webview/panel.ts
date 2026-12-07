@@ -1009,15 +1009,23 @@ export class GraphPanel {
   private refreshInFlight?: Promise<void>;
   private refreshAgain = false;
   private lastPostedFingerprint?: string;
+  /** #115：下一轮要带的「落定操作」类型——startOp 在操作成功后强制补推的那一轮 repoState 才带 settledOp；
+   *  落在在途轮期间时留到尾随轮（在途轮可能是操作完成前就开始算的旧快照，不能标） */
+  private settledOp: OpKind | undefined;
 
   /**
    * force：跳过指纹去重，本轮必推送 repoState。
    * 用于用户显式操作（刷新按钮 / pull / fetch / push / checkout / reset / commit 成功）——
    * webview 本地可能处于脏状态（分页错位残留等），只有重推 repoState 才能重建；
    * watcher 自动刷新不传 force，保留去重以抑制刷新风暴。
+   *
+   * afterOp（#115）：操作成功后调用时传操作类型——该轮 repoState 带 settledOp。前端的「检出并拉取
+   * 推送」只认带标记且 HEAD 已切换的这一帧：检出期间 watcher 触发的刷新可能读到旧 HEAD、又在
+   * opResult 之后才到，按「到达顺序」判断会被这种旧快照误导
    */
-  private refresh(force = false): Promise<void> {
+  private refresh(force = false, afterOp?: OpKind): Promise<void> {
     if (force) this.lastPostedFingerprint = undefined;
+    if (afterOp) this.settledOp = afterOp;
     if (this.refreshInFlight) {
       this.refreshAgain = true;   // 已有进行中/排队的刷新：合并进来（指纹已清，本轮或尾随轮必推）
       return this.refreshInFlight;
@@ -1025,7 +1033,9 @@ export class GraphPanel {
     const p = (async () => {
       for (;;) {
         this.refreshAgain = false;
-        await this.doRefresh();
+        const settled = this.settledOp;
+        this.settledOp = undefined;
+        await this.doRefresh(settled);
         if (!this.refreshAgain) return;
       }
     })();
@@ -1033,7 +1043,7 @@ export class GraphPanel {
     return this.refreshInFlight;
   }
 
-  private async doRefresh(): Promise<void> {
+  private async doRefresh(settledOp?: OpKind): Promise<void> {
     if (!this.service || !this.currentRepoId) return;
     const repoId = this.currentRepoId;
     const root = this.roots.get(repoId)!;
@@ -1107,7 +1117,7 @@ export class GraphPanel {
       const changed = fp !== this.lastPostedFingerprint;
       if (changed) {
         this.lastPostedFingerprint = fp;
-        this.post({ t: 'repoState', state });
+        this.post({ t: 'repoState', state, settledOp });
         this.updateStatusBar();
         GraphPanel.onDidStateChange.fire();
       }
@@ -1495,10 +1505,12 @@ export class GraphPanel {
           t: 'opResult', opId, kind, ok: outcome.ok,
           message, outputTail: outcome.outputTail, verify,
           command: outcome.command, exitCode: outcome.exitCode, stalled: outcome.stalled,   // Issue #8：AI 诊断上下文
+          // Issue #115：回显 push 的实际目标（缺省值与 runner 一致）——前端分诊/重试不依赖本地「最近一次」记录
+          push: kind === 'push' ? { remote: spec.remote ?? 'origin', branch: spec.branch ?? 'HEAD' } : undefined,
         });
         if (outcome.ok) {
           this.files?.invalidateTree(root);   // commit/checkout/reset 等改变 index/HEAD → 文件页目录缓存失效
-          void this.refresh(true);   // 操作成功：强制重推（fetch/pull/push/checkout/reset 后表格必刷新）
+          void this.refresh(true, kind);   // 操作成功：强制重推（fetch/pull/push/checkout/reset 后表格必刷新）；settledOp=本次操作
           void this.workStateNow().catch(() => undefined);
           if (kind === 'pull' && refsBefore) {
             // #31：摘要仅在 Pull 合并完成后触发；fetch 的远端更新由 ↓n 徽标与提交图承载

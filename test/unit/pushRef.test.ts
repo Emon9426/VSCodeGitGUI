@@ -21,6 +21,13 @@ describe('parsePushRef（Issue #115）', () => {
     expect(parsePushRef('-')).toBeUndefined();
   });
 
+  it('拒绝以 + 开头的段：refspec 里的前导 + 是强制推送标记，强推只能走专门的 forceWithLease 开关', () => {
+    expect(parsePushRef('+refs/heads/dev:dev')).toBeUndefined();
+    expect(parsePushRef('HEAD:+main')).toBeUndefined();
+    expect(parsePushRef('+main')).toBeUndefined();
+    expect(safeRefPart('+x')).toBe(false);
+  });
+
   it('拒绝空白 / 控制字符 / 空目标段（`a:` 在 git 里是删除远端分支）', () => {
     expect(parsePushRef('a b')).toBeUndefined();
     expect(parsePushRef('refs/heads/a b:a')).toBeUndefined();
