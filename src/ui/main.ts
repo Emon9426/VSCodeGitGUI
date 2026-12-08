@@ -42,6 +42,7 @@ const app: App = {
       pendingPullVerdict = false;
       pendingPushAfterResolve = false;
       abortCheckoutChain();
+      commitBar.dismissPushq();   // 推送询问 / 冲突解决后的确认条属于原仓库的推送意图（#7）
       sidebar.update();
       toolbar.update();
       detail.update();
@@ -1155,6 +1156,7 @@ window.addEventListener('message', e => {
         pendingPullVerdict = false;
         pendingPushAfterResolve = false;
         abortCheckoutChain();
+        commitBar.dismissPushq();   // 推送询问 / 冲突解决后的确认条属于原仓库的推送意图（#7）
         // 工作副本：换仓库 → 选中/diff 失效，草稿待重载
         S.work.state = undefined;
         S.work.selectedPath = undefined;
@@ -1171,6 +1173,7 @@ window.addEventListener('message', e => {
         S.selectedFile = undefined;
       }
       S.state = st;
+      commitBar.syncHead(st.head.sha);   // #7：冲突解决后的确认条还挂着而 HEAD 已变（切分支 / 重置）→ 收起
       // Issue #115：「检出并拉取推送」的续接只认「检出成功后宿主强制补推的落定帧」（settledOp=checkout，
       // 快照在检出完成后才开始算）。检出期间 watcher 触发的刷新可能读到旧 HEAD、又在 opResult 之后才到——
       // 按到达顺序或 activeOps 判断都会被这种旧快照误导（提前作废 / 误续接）。落定帧的 HEAD 是目标分支才续接；

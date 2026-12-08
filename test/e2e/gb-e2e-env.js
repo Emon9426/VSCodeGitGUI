@@ -11,6 +11,7 @@
  *   64    Issue #64  切分支后文件页自动跟随（main/feature 双分支）        → cdp-verify-64.js
  *   9     Issue #9   工作副本多选批量 + 编辑器保存实时刷新                  → cdp-verify-9.js
  *   115   Issue #115 侧栏「推送此分支」右键哪行推哪行（bare 远端 + 多分支） → cdp-verify-115.js
+ *   7     Issue #7   冲突解决全链路（停在 merge 冲突态的夹具，含网络挂起对照） → cdp-verify-7.js
  *
  * 约定与踩坑（勿回退）：
  *  - 子进程参数全字面量内联：git / Code.exe 调用的程序与每一项参数都是字面量（参数数组直达
@@ -146,7 +147,53 @@ function buildV115() {
     JSON.stringify({ 'workbench.startupEditor': 'none', 'gitboard.push.autoPullOnReject': true }, null, 2));
 }
 
-const BUILDS = { '64': buildV64, '9': buildV9, '115': buildV115 };
+/** Issue #7：bare 远端 + 工作克隆停在 merge 冲突态。text.md（文本）/ logo.png（二进制）/ big.js（12000 行）
+ *  三个文件两边各改了同一处；chain.txt 两边一致（脚本 L6 / L7 再制造分叉）。profile 预置
+ *  autoPullOnReject=true（验证「拉取并推送遇冲突自动暂停」） */
+function buildV7() {
+  const base = Array.from({ length: 12000 }, (_, i) => 'var n' + i + ' = ' + i + ';');
+  spawnSync('git', ['init', '--bare', '-b', 'main', '-q', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git'], RUN);
+  spawnSync('git', ['clone', '-q', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'config', 'user.name', 'Emon'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'config', 'user.email', 'emon@example.com'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'config', 'commit.gpgsign', 'false'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/README.md', '# gb7 fixture');
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/text.md', 'line1\nline2\nline3\n');
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/chain.txt', 'chain base\n');
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/big.js', base.join('\n') + '\n');
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/logo.png', Buffer.from('89504e470d0a1a0a' + '0011223344556677'.repeat(8), 'hex'));
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 'c1 base'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'push', '-q', '-u', 'origin', 'main'], RUN);
+  // 远端：另一个克隆改了同样三处。二进制的两个冲突侧都必须含 NUL——产品的二进制判定只看现存两侧
+  // 的内容是否含 NUL（与 git 的启发式一致），基线含 NUL 不算；否则会被当成文本会话
+  spawnSync('git', ['clone', '-q', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/origin.git', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'config', 'user.name', 'Emon'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'config', 'user.email', 'emon@example.com'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'config', 'commit.gpgsign', 'false'], RUN);
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side/text.md', 'line1\nREMOTE line2\nline3\n');
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side/logo.png', Buffer.from('89504e470d0a1a0a' + 'dead0000'.repeat(16), 'hex'));
+  base[5999] = 'var n5999 = 5999; // REMOTE BIG';
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side/big.js', base.join('\n') + '\n');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'commit', '-q', '-m', 'r1 remote changes'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/remote-side', 'push', '-q', 'origin', 'main'], RUN);
+  // 本地：同样三处改成了别的内容
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/text.md', 'line1\nLOCAL line2\nline3\n');
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/logo.png', Buffer.from('89504e470d0a1a0a' + 'cafe0000'.repeat(12), 'hex'));
+  base[5999] = 'var n5999 = 5999; // LOCAL BIG';
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work/big.js', base.join('\n') + '\n');
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'add', '-A'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'commit', '-q', '-m', 'l1 local changes'], RUN);
+  // 本地合并远端 → 冲突（git 以非零退出，正是脚本要的起点）
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'fetch', '-q', 'origin'], RUN);
+  spawnSync('git', ['-C', 'C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/work', 'merge', 'origin/main'], RUN);
+  fs.mkdirSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/vscode-user/User', { recursive: true });
+  fs.writeFileSync('C:/Users/Emon/AppData/Local/Temp/gb-e2e-run/vscode-user/User/settings.json',
+    JSON.stringify({ 'workbench.startupEditor': 'none', 'gitboard.push.autoPullOnReject': true }, null, 2));
+}
+
+const BUILDS = { '64': buildV64, '9': buildV9, '115': buildV115, '7': buildV7 };
 
 // ---------------------------------------------------------------------------
 // 构建新鲜度 / 实例生命周期
@@ -268,6 +315,7 @@ function handOver(name) {
     case '64': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-64.js'); return;
     case '9': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-9.js'); return;
     case '115': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-115.js'); return;
+    case '7': process.argv = [process.argv[0], __filename, '9254']; require('./cdp-verify-7.js'); return;
     default: throw new Error('未知场景: ' + name);
   }
 }

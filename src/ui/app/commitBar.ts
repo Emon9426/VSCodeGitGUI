@@ -17,8 +17,13 @@ export interface CommitBar {
   afterCommitOk(shortSha?: string, pushed?: boolean, dirty?: number, subject?: string): void;
   /** 冲突解决+完成合并后的统一推送确认（Issue #7 方案 E） */
   showPushAfterResolve(): void;
-  /** 状态刷新联动：工作区已干净或已无待推送（上游存在且领先 0）→ 隐藏推送询问条 */
+  /** 状态刷新联动：工作区已干净或已无待推送（上游存在且领先 0）→ 隐藏推送询问条。
+   *  只作用于「提交后询问」形态；冲突解决后的确认条不因工作区干净而让位（见 autoHidePushq） */
   autoHidePushq(): void;
+  /** 立即收起询问条（换仓库：它属于原来那个仓库的推送意图） */
+  dismissPushq(): void;
+  /** repoState 到达：冲突解决后的确认条还挂着、而 HEAD 已不是弹出时的那一个（切分支 / 重置）→ 收起 */
+  syncHead(sha: string | undefined): void;
   /** 恢复持久化草稿（视图首次打开 / 仓库切换） */
   applyDraft(d: { message: string; pushAfter: boolean; amend: boolean } | null): void;
   /** repoState 到达：amend 基底已被改写（HEAD 前进）→ 自动退出修订模式（Issue #18 B5） */
@@ -72,6 +77,22 @@ export function createCommitBar(app: App): CommitBar {
   };
   pushqBtn.addEventListener('click', pushqDirect);
   pushqSkip.addEventListener('click', hidePushq);
+  /** 询问条当前形态（#7 实测发现的缺陷）：
+   *  ask=提交后的推送询问——工作区干净即让位（干净空态自带推送按钮）；
+   *  resolve=冲突解决 + 完成合并后的统一推送确认——这时工作区必然已经干净，若同样按「干净即让位」
+   *  处理，确认条刚显示就会被紧随其后的 repoState / workState 刷新收走（仓库越小刷新越快，
+   *  用户根本看不到），「拉取并推送」遇冲突的链条就在最后一步静默丢掉推送意图。
+   *  这一形态只认：用户点击、已无可推（上游存在且领先 0）、换仓库、又开始了一次合并、HEAD 已不是
+   *  弹出时的那一个（切分支 / 重置后再点「推送」，推的就是别的分支） */
+  let pushqKind: 'ask' | 'resolve' = 'ask';
+  /** 确认条弹出时的 HEAD 短 sha（取自同一帧 workState）——之后 HEAD 变了确认条就让位 */
+  let resolveHead: string | undefined;
+
+  /** repoState 到达：确认条还挂着而 HEAD 已不是弹出时的那一个 → 让位（评审建议） */
+  function syncHead(sha: string | undefined): void {
+    if (pushqKind !== 'resolve' || !resolveHead || !sha) return;
+    if (!sha.startsWith(resolveHead)) hidePushq();
+  }
 
   // 行 3：唯一的多行提交信息输入框
   const input = el('textarea', 'gg-cbar-input') as HTMLTextAreaElement;
@@ -91,11 +112,14 @@ export function createCommitBar(app: App): CommitBar {
 
   function hidePushq(): void {
     pushq.el.classList.add('hidden');
+    pushqKind = 'ask';
+    resolveHead = undefined;
   }
 
   /** 提交成功：未直接推送 → 显示询问条（开始写下一次信息时自动让位）。
    *  S3 决议 5：标题带 sha、正文带提交主题摘要。 */
   function showPushq(shortSha: string, subject?: string): void {
+    pushqKind = 'ask';
     pushq.title.textContent = S.t('pushqTitle', { sha: shortSha });
     pushq.body.textContent = subject || S.t('pushqBody');
     pushqBtn.textContent = S.t('pushNow');
@@ -106,6 +130,8 @@ export function createCommitBar(app: App): CommitBar {
   /** 冲突解决+完成合并后的统一推送确认（Issue #7 方案 E，对齐 IDEA 显式推送）：
    *  复用询问条形态，一次推完合并提交与此前全部未推提交 */
   function showPushAfterResolve(): void {
+    pushqKind = 'resolve';
+    resolveHead = S.work.state?.headShortSha || undefined;
     pushq.title.textContent = S.t('pushqResolveText');
     pushq.body.textContent = '';
     pushqBtn.textContent = S.t('pushNow');
@@ -299,13 +325,24 @@ export function createCommitBar(app: App): CommitBar {
     update();
   }
 
-  /** 状态刷新联动：工作区干净或已无待推送（有上游且领先 0，如已从其他入口推送）→ 询问条让位 */
+  /** 状态刷新联动：工作区干净或已无待推送（有上游且领先 0，如已从其他入口推送）→ 询问条让位。
+   *  「工作区干净」只对提交后询问（ask）成立；冲突解决后的确认条（resolve）在显示时工作区必然
+   *  已干净，除已无可推外还在两种情况下让位（评审建议）：
+   *  · 又开始了一次合并——「冲突已解决」的文案在合并进行中已不成立；
+   *  · 这一帧 workState 的 HEAD 已不是弹出时的那一个（切分支 / 重置；repoState 路径见 syncHead） */
   function autoHidePushq(): void {
     if (pushq.el.classList.contains('hidden')) return;
     const dirty = S.work.state?.dirtyCount ?? S.state?.status.dirtyCount ?? 0;
     const head = S.state?.branches.find(b => b.isHead);
     const nothingToPush = !!head?.upstream && head.ahead === 0;
-    if (dirty === 0 || nothingToPush) hidePushq();
+    if (nothingToPush) { hidePushq(); return; }
+    if (pushqKind === 'ask') {
+      if (dirty === 0) hidePushq();
+      return;
+    }
+    const work = S.work.state;
+    if (work?.merging || work?.mergeActive) { hidePushq(); return; }
+    if (resolveHead && work?.headShortSha && work.headShortSha !== resolveHead) hidePushq();
   }
 
   // ---------- 刷新 ----------
@@ -425,5 +462,5 @@ export function createCommitBar(app: App): CommitBar {
 
   // 初始草稿恢复（由 main.ts 在 work.loadDraft 后调用 applyDraft）
   update();
-  return { el: root, update, onAiChunk, onAiDone, onAiError, focusInput, afterCommitOk, showPushAfterResolve, autoHidePushq, applyDraft, checkAmendBase };
+  return { el: root, update, onAiChunk, onAiDone, onAiError, focusInput, afterCommitOk, showPushAfterResolve, autoHidePushq, dismissPushq: hidePushq, syncHead, applyDraft, checkAmendBase };
 }
