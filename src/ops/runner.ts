@@ -88,7 +88,24 @@ export class OpRunner {
 
   cancel(opId: number): void {
     this.cancelled.add(opId);
-    this.children.get(opId)?.kill();
+    this.terminate(opId);
+  }
+
+  /**
+   * 结束 op 的子进程（#146）：git 的网络辅助进程（git-remote-https 等）继承了父进程的 stdio 句柄。
+   * 只 kill 父进程时它们还握着管道，Node 的 'close' 要等它们退出才触发——卡在连接里时最长等到自身
+   * 超时（HTTP 60 秒低速中断），期间操作不落定、网络模态挂着、网络道队列被占，「取消」看起来没反应。
+   * 杀掉父进程后立即断开本端三个管道，'close' 随即触发，操作按取消 / 停滞落定。
+   * 孤儿辅助进程随后自行超时退出：它不持仓库锁，父进程已死也走不到更新引用那一步
+   * （独立实验：仅 kill 时 close 事件 12 秒内不触发；kill 并断开管道后 5 毫秒触发）
+   */
+  private terminate(opId: number): void {
+    const child = this.children.get(opId);
+    if (!child) return;
+    child.kill();
+    child.stdin?.destroy();
+    child.stdout?.destroy();
+    child.stderr?.destroy();
   }
 
   /** 该道是否有执行中/排队中的 op（对外查询队列状态；#41 起网络操作仅用户显式触发） */
@@ -163,7 +180,7 @@ export class OpRunner {
         watchdog = setInterval(() => {
           if (Date.now() - lastTick >= stallMs) {
             stalled = true;
-            this.children.get(opId)?.kill();
+            this.terminate(opId);   // #146：同样要断开管道，否则「快速失败」要等辅助子进程自己超时
           }
         }, Math.min(1000, stallMs));
       }
