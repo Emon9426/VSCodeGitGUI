@@ -962,6 +962,25 @@ let lastPullRefspec: { remote: string; branch: string } | null = null;
 let pendingPullVerdict = false;
 /** 冲突路径的统一推送确认（Issue #7 方案 E）：冲突出现时置位，完成合并后弹确认条，中止作废 */
 let pendingPushAfterResolve = false;
+/** #109：落定帧看门狗——pull 落定后宿主必补一帧 settled workState（opResult 之后才算、内容没变也必推）。
+ *  万一没等到（请求丢失等），到点作废裁决 / 续推标志，不让它们悬挂到下一次 pull 的落定帧上被误消费；
+ *  并明确告诉用户自动续推已取消——「拉取并推送」的意图不能无声无息地丢掉（评审建议） */
+let settledWatch: number | undefined;
+const SETTLED_WATCHDOG_MS = 60_000;
+function armSettledWatchdog(): void {
+  if (settledWatch !== undefined) window.clearTimeout(settledWatch);
+  settledWatch = window.setTimeout(() => {
+    settledWatch = undefined;
+    if (pendingPushAfterPull || pendingPullVerdict) toast('warn', S.t('settledFrameLost'));
+    pendingPullVerdict = false;
+    pendingPushAfterPull = false;
+  }, SETTLED_WATCHDOG_MS);
+}
+function clearSettledWatchdog(): void {
+  if (settledWatch === undefined) return;
+  window.clearTimeout(settledWatch);
+  settledWatch = undefined;
+}
 /** Issue #115：「检出并拉取推送」的目标分支（非当前分支落后上游时的引导）：检出成功、落定帧确认
  *  HEAD 已是该分支后自动续接既有「拉取并推送」链；检出失败 / 换仓库 / 落定帧的 HEAD 不是它 / 超时 → 作废 */
 let pendingChainCheckout: string | undefined;
@@ -1381,6 +1400,8 @@ window.addEventListener('message', e => {
         // 操作后校验警示（Issue #6 后续）：warn 通知；常规成功消息（如"已是最新的"）按纯告知 info 4s
         notify(m.verify === 'warn' ? 'warn' : 'info', { title: m.message });
       }
+      // #109：pull 落定——续推 / 裁决标志等宿主必补的 settled 帧；到点没等到就作废，不让标志悬挂
+      if (m.kind === 'pull' && (pendingPushAfterPull || pendingPullVerdict)) armSettledWatchdog();
       // Issue #7 乐观态收口：冲突解决 op 落定即解除行内 ⏳——成功走 prune（文件已离开冲突组），
       // 失败按 opResult.paths 精确解除（文件仍在冲突组，prune 删不掉；审查 P1-1：否则行永久禁点）
       if (m.kind === 'resolveConflict' || m.kind === 'resolveDelete') {
@@ -1450,22 +1471,34 @@ window.addEventListener('message', e => {
       // 「拉取并推送」链条（Issue #7 方案 E）：干净 pull 自动续推（点击时已表达推送意图，决议 #3 不变）；
       // 冲突路径挂起——全部解决 + 完成合并（mergeActive 清零，合并提交已创建）后弹统一推送确认条，
       // 中止合并则作废。推送永远显式确认，对齐 IDEA。
-      // #108：pull 失败后的首个 workState 裁决——冲突（merging）保住意图转挂起链，其余落败作废
+      // #108：pull 失败后的裁决——冲突（merging）保住意图转挂起链，其余落败作废
       // （比 #45 更严：pull 失败后的链条永不直接自动推，自动续推只属于 pull 成功路径）
-      if (pendingPullVerdict) {
-        pendingPullVerdict = false;
-        if (!m.state.merging) pendingPushAfterPull = false;
-      }
-      if (pendingPushAfterPull) {
-        if (m.state.merging) {
-          pendingPushAfterPull = false;
-          pendingPushAfterResolve = true;
-          toast('warn', S.t('mergePushPaused'));
-        } else if (!m.state.mergeActive) {
-          pendingPushAfterPull = false;
-          app.runPush({ skipBehindGuard: true });   // #108 跟进：链内续推跳过事前拦截（防陈旧 behind 重复拉取循环）
+      // #109：裁决与消费只认「pull 落定帧」（settled：宿主在 pull 的 opResult 之后专门补算、内容没变
+      // 也必推的一帧）。其余 workState 不参与裁决：
+      //  · pull 仍在途时到达的帧（watcher / 文件保存 / 视图切换触发）——此时消费会撞上网络互斥
+      //    （runPush 被 netBusy 挡回，而标志已经清了），真正落定后的那一帧若内容相同又被宿主的
+      //    JSON 去重吞掉，链条就断在自动推送前（#106 实机 C 轮的偶发断链）
+      //  · 落定前就开始算的旧快照——会把「合并前是干净的」当成「合并后干净」
+      if (m.settled) {
+        clearSettledWatchdog();
+        if (pendingPullVerdict) {
+          pendingPullVerdict = false;
+          if (!m.state.merging) pendingPushAfterPull = false;
         }
-      } else if (pendingPushAfterResolve && !m.state.merging && !m.state.mergeActive) {
+        if (pendingPushAfterPull) {
+          if (m.state.merging) {
+            pendingPushAfterPull = false;
+            pendingPushAfterResolve = true;
+            toast('warn', S.t('mergePushPaused'));
+          } else if (!m.state.mergeActive) {
+            pendingPushAfterPull = false;
+            app.runPush({ skipBehindGuard: true });   // #108 跟进：链内续推跳过事前拦截（防陈旧 behind 重复拉取循环）
+          } else {
+            pendingPushAfterPull = false;   // 没有冲突却仍有合并在进行：不该出现的形态，保守作废
+          }
+        }
+      }
+      if (!pendingPushAfterPull && pendingPushAfterResolve && !m.state.merging && !m.state.mergeActive) {
         pendingPushAfterResolve = false;
         commitBar.showPushAfterResolve();
       }

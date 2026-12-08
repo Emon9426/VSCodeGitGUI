@@ -11,6 +11,7 @@ import { createT, resolveLang, type Lang, type Translate } from '../common/i18n'
 import type { Commit, FileEntry, LogFilter, MergeSessionAny, ProjectInfo, PullFileStatMap, PullSummaryHistoryItem, RepoMeta, RepoState, WorkState } from '../common/models';
 import { applyProjectOrder } from '../common/projects';
 import { parsePushRef, safeRefPart } from '../common/pushRef';
+import { createPump } from './workPump';
 import { RENAME_SEP } from '../common/models';
 import type { ColWidths, ConfigDto, ExtEvent, ExtResponse, FixStepDto, OpKind, WVRequest } from '../common/protocol';
 import { GitError, GitExecutor, isGitError } from '../git/executor';
@@ -288,6 +289,7 @@ export class GraphPanel {
     if (this.workRefreshTimer) clearTimeout(this.workRefreshTimer);
     this.workRefreshTimer = setTimeout(() => {
       this.workRefreshTimer = undefined;
+      this.workEpoch++;   // #109：编辑器保存 / 增删改名动过仓库，此前开始的刷新快照不再可信
       void this.workStateNow().catch(() => undefined);
     }, 300);
   }
@@ -981,6 +983,7 @@ export class GraphPanel {
    * 其余（HEAD/refs 等）→ 全量刷新。轻量路径仍校验 HEAD 未变，防 fs.watch 偶发丢事件。
    */
   private onWatch(files: string[]): void {
+    this.workEpoch++;   // #109：仓库文件动了，此前开始的刷新所带的 status 快照不再可信
     if (!this.service || !this.currentRepoId) return;
     const indexOnly = files.length > 0 && files.every(f => f === 'index');
     this.channel.appendLine(`[watch] repo=${this.currentRepoId} files=${JSON.stringify(files)} → ${indexOnly ? '轻量' : '全量'}`);
@@ -1051,6 +1054,7 @@ export class GraphPanel {
     const t0 = Date.now();
     const version = (this.stateVersions.get(repoId) ?? 0) + 1;
     this.stateVersions.set(repoId, version);
+    const epoch0 = this.workEpoch;   // #109：记住刷新开始时的工作区世代，结束时据此判断快照是否还新鲜
     try {
       // Issue #56：status 由 buildState 并行跑（与 refs/HEAD 并发）并随结果带回——
       // 工作副本矩阵复用同一次 status，打开链路不再有先行串行段
@@ -1122,7 +1126,13 @@ export class GraphPanel {
         GraphPanel.onDidStateChange.fire();
       }
       this.channel.appendLine(`[refresh] repo=${repoId} head=${state.head.sha.slice(0, 7)} commits=${state.commits.length} pushed=${changed ? 'yes' : 'no(dedup)'} ${Math.round(Date.now() - t0)}ms`);
-      void this.doWorkState({ entries: status.entries, merging: status.merging }).catch(() => undefined);
+      // #109：刷新期间仓库又动过（操作 / watcher / 编辑器保存）→ buildState 顺带算出的 status 快照可能
+      // 过期，不能直接推给 webview（过期快照会把「合并前是干净的」当成现状）；改算新鲜的
+      if (this.workEpoch === epoch0) {
+        void this.doWorkState(false, { entries: status.entries, merging: status.merging }).catch(() => undefined);
+      } else {
+        void this.workStateNow().catch(() => undefined);
+      }
     } catch (e) {
       this.channel.appendLine(`[refresh] repo=${repoId} failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
       this.post({ t: 'notify', level: 'error', message: String((e as Error)?.message ?? e) });
@@ -1404,6 +1414,7 @@ export class GraphPanel {
   /** 分配 opId 并立即播报「进行中」（不等首条 --progress 输出）：runFileOp / startOp / workCommit 共用 */
   private beginOp(kind: OpKind): { opId: number; onProgress: (text: string, pct?: number) => void } {
     const opId = ++this.opSeq;
+    this.workEpoch++;   // #109：操作一开始就可能改动仓库
     this.post({ t: 'opProgress', opId, kind, text: '' });
     return { opId, onProgress: this.forwardProgress(opId, kind) };
   }
@@ -1448,6 +1459,9 @@ export class GraphPanel {
       root, spec, opId, onProgress,
       ok => ok ? this.t(`${kind}Done`) : this.t('opFailed', { op: label }),
     ).then(async outcome => {
+      // #109（评审）：操作落定本身也算一次变动——落定之前开始的刷新，它顺带算出的 status 快照可能是
+      // 操作中途的状态（期间若恰好没有 watcher 事件，世代不会变，快照就会被当成现状直接推出去）
+      this.workEpoch++;
       try {
         if (outcome.message === 'cancelled') {
           this.post({ t: 'opResult', opId, kind, ok: false, cancelled: true, message: this.t('opCancelled') });
@@ -1511,7 +1525,7 @@ export class GraphPanel {
         if (outcome.ok) {
           this.files?.invalidateTree(root);   // commit/checkout/reset 等改变 index/HEAD → 文件页目录缓存失效
           void this.refresh(true, kind);   // 操作成功：强制重推（fetch/pull/push/checkout/reset 后表格必刷新）；settledOp=本次操作
-          void this.workStateNow().catch(() => undefined);
+          void this.workStateNow(kind === 'pull').catch(() => undefined);   // pull 落定帧必达（#109）
           if (kind === 'pull' && refsBefore) {
             // #31：摘要仅在 Pull 合并完成后触发；fetch 的远端更新由 ↓n 徽标与提交图承载
             void this.collectPullSummary(root, refsBefore, headBefore).catch(() => undefined);
@@ -1521,7 +1535,7 @@ export class GraphPanel {
           // Issue #21：失败 ≠ index 未动——--autostash 的 merge 可已完成而仅 stash pop 冲突
           // （或冲突阶段已写入 stage 条目），文件页 HEAD 快照缓存须失效否则列表停留旧内容
           this.files?.invalidateTree(root);
-          void this.workStateNow().catch(() => undefined);
+          void this.workStateNow(true).catch(() => undefined);   // pull 失败的落定帧同样必达：冲突挂起链靠它裁决（#108 / #109）
         }
         return outcome;
       } finally {
@@ -1617,28 +1631,23 @@ export class GraphPanel {
   /**
    * 计算当前 WorkState；变化才推送（轻量 statusTick，不重建提交图）。
    * 合并去抖（v0.7.2）：进行中的调用被复用，期间的新请求合并为结束后再跑一轮
-   * ——操作回调与 watcher 的重复计算归一。
+   * ——操作回调与 watcher 的重复计算归一（排队逻辑在 createPump，可单测）。
+   *
+   * force（#109）：必达——保证随后有一帧 workState 推给 webview，即使内容与上一帧完全相同。
+   * pull 落定后必须用它：webview 靠这一帧裁决续推链 / 冲突挂起链，而 watcher 在 pull 期间抢跑的
+   * 计算可能已经推过同样的内容，普通调用会被 JSON 去重吞掉。必达帧带 settled 标记
    */
-  private workInFlight?: Promise<WorkState>;
-  private workAgain = false;
+  private workPump = createPump<WorkState>(force => this.doWorkState(force));
+  /** #109：工作区「世代」——任何可能改动仓库的事件（操作开始 / watcher / 编辑器保存）都 +1。
+   *  doRefresh 结束时若世代已变，说明这次刷新期间仓库又动过：buildState 顺带算出的 status 快照
+   *  可能过期，不能直接推给 webview，改算新鲜的 */
+  private workEpoch = 0;
 
-  private workStateNow(): Promise<WorkState> {
-    if (this.workInFlight) {
-      this.workAgain = true;
-      return this.workInFlight;
-    }
-    const p = (async () => {
-      for (;;) {
-        this.workAgain = false;
-        const st = await this.doWorkState();
-        if (!this.workAgain) return st;
-      }
-    })();
-    this.workInFlight = p.finally(() => { this.workInFlight = undefined; }) as Promise<WorkState>;
-    return this.workInFlight;
+  private workStateNow(force = false): Promise<WorkState> {
+    return this.workPump(force);
   }
 
-  private async doWorkState(pre?: { entries: FileEntry[]; merging: boolean }): Promise<WorkState> {
+  private async doWorkState(force: boolean, pre?: { entries: FileEntry[]; merging: boolean }): Promise<WorkState> {
     if (!this.service || !this.currentRepoId) throw new Error('not ready');
     const repoId = this.currentRepoId;
     const root = this.roots.get(repoId)!;
@@ -1662,11 +1671,13 @@ export class GraphPanel {
     };
     this.lastWorkEntries = wc;
     const json = JSON.stringify(state);
-    if (json !== this.lastWorkJson) {
-      this.lastWorkJson = json;
-      this.post({ t: 'workState', state });
+    const changed = json !== this.lastWorkJson;
+    if (changed) this.lastWorkJson = json;
+    // 必达轮（pull 落定后的那一帧）即使内容没变也推：webview 的续推链 / 冲突挂起链靠这一帧裁决（#109）
+    if (force || changed) {
+      this.post({ t: 'workState', state, settled: force });
       // 联动侧栏树：脏计数变化 → 活动栏图标角标随 tree.refresh() 更新
-      GraphPanel.onDidStateChange.fire();
+      if (changed) GraphPanel.onDidStateChange.fire();
     }
     return state;
   }
@@ -1676,6 +1687,7 @@ export class GraphPanel {
     if (!this.runner || !this.currentRepoId) return;
     const root = this.roots.get(this.currentRepoId)!;
     const opId = ++this.opSeq;
+    this.workEpoch++;   // #109：本地操作同样可能改动仓库
     const kind = spec.kind;
     const quiet = spec.kind === 'stage' || spec.kind === 'unstage';
     // Issue #7 方案 B：本地 op 入队即有进度（quiet 仅收窄为「成功不弹 toast」）；
@@ -1714,6 +1726,7 @@ export class GraphPanel {
     if (!paths.length || !this.runner || !this.currentRepoId) return;
     const root = this.roots.get(this.currentRepoId)!;
     const opId = ++this.opSeq;
+    this.workEpoch++;   // #109
     const kind = 'resolveConflict';
     void this.runner.run(root, { kind, paths, ours }, opId,
       this.forwardProgress(opId, kind),

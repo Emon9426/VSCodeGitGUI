@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>e2e</title>
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+</style>
+<!-- mock VS Code API：必须先于 webview.js 定义 -->
+<script>
+  window.__sent = [];
+  window.__result = 'pending';
+  window.__send = (msg) => window.postMessage(msg, '*');
+  window.acquireVsCodeApi = () => ({
+    postMessage: (m) => { window.__sent.push(m); },
+    getState: () => undefined,
+    setState: () => undefined,
+  });
+</script>
+<link rel="stylesheet" href="../../out/webview.css">
+</head>
+<body>
+<div id="app" class="root"></div>
+<script src="../../out/webview.js"></script>
+<script>
+/**
+ * Issue #109：续推链的裁决与消费只认「pull 落定帧」（settled）。
+ *  C1 pull 在途时到达的非落定帧（watcher 抢跑，内容已是合并后的干净态）不得提前消费续推意图；
+ *     opResult 之后的非落定帧同样不消费；落定帧到达才自动续推，且只推一次
+ *  C2 冲突裁决：pull 失败后的非落定「干净」帧不得作废链条（旧实现会在这里作废）；落定帧
+ *     merging=true → 挂起链并提示「拉取产生冲突」；之后合并完成的帧 → 弹推送确认条，不自动推
+ *  C3 非冲突失败：落定帧干净 → 作废，之后的落定帧也不再续推
+ *  C4 没有冲突却仍有合并在进行（merging=false、mergeActive=true）→ 保守作废
+ */
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const finish = (r) => { window.__result = r; document.title = 'e2e:' + r; };
+  const fails = [];
+  const ok = (name, cond, detail) => { if (!cond) fails.push(name + (detail ? '(' + detail + ')' : '')); };
+
+  for (let i = 0; i < 100 && !window.__sent.some(m => m && m.t === 'bootstrap'); i++) await sleep(50);
+  if (!window.__sent.some(m => m && m.t === 'bootstrap')) { finish('FAIL: no bootstrap'); return; }
+
+  window.__send({
+    t: 'ready',
+    config: {
+      language: 'zh-CN', dateFormat: 'datetime', rowHeightPx: 24, graphStyle: 'curved',
+      graphColumnWidth: 180, maxTagChips: 2, showRemoteChips: true, detailPanelPosition: 'bottom',
+      commitPageSize: 500, maxAutoLoad: 20000, fetchPrune: true, branchGroupByPrefix: false,
+      defaultPullStrategy: 'merge', logOrder: 'topo', aiEnabled: false, aiLanguage: 'auto',
+      aiLearnFromHistory: false, aiUseWorkspaceInstructions: false, commitClearMessage: true,
+      commitPushAfter: false, startView: 'graph', autoPullOnReject: false,
+    },
+    repos: [{ id: 'r1', name: 'demo', root: 'D:/demo' }],
+    language: 'zh-CN', colWidths: undefined, selectedSha: undefined, version: 'e2e',
+  });
+  await twoFrames();
+
+  const sha = (c) => c.repeat(40);
+  const sendState = async () => {
+    window.__send({
+      t: 'repoState',
+      state: {
+        repoId: 'r1',
+        head: { sha: sha('a'), branch: 'main', detached: false },
+        branches: [{ name: 'main', fullName: 'refs/heads/main', sha: sha('a'), isHead: true, upstream: 'origin/main', behind: 2 }],
+        remotes: [{ name: 'origin', branches: [{ name: 'origin/main', fullName: 'refs/remotes/origin/main', sha: sha('b'), subject: 'r' }] }],
+        tags: [], status: { dirtyCount: 0 },
+        filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
+        commits: [], commitsLoaded: 0, hasMore: false, stateVersion: 1,
+      },
+    });
+    await twoFrames(); await sleep(120);
+  };
+  /** 工作区帧：clean=合并后的干净态；conflict=冲突态；done=合并已完成 */
+  const sendWork = async (kind, settled) => {
+    const conflict = kind === 'conflict';
+    const state = {
+      repoId: 'r1',
+      staged: [], unstaged: conflict ? [{ path: 'a.txt', status: 'U' }] : [],
+      conflicts: conflict ? [{ path: 'a.txt', conflictCode: 'UU' }] : [],
+      dirtyCount: conflict ? 1 : 0,
+      merging: conflict,
+      mergeActive: conflict || kind === 'active',
+      headShortSha: 'aaaaaaa', headSubject: 's', headDate: '',
+    };
+    window.__send({ t: 'workState', state, ...(settled ? { settled: true } : {}) });
+    await twoFrames(); await sleep(60);
+  };
+  await sendState();
+  await sendWork('clean');
+
+  const sentOf = (cmd) => window.__sent.filter(m => m && m.cmd === cmd);
+  const pushCount = () => sentOf('op:push').length;
+  const pullCount = () => sentOf('op:pull').length;
+  const clearNotifs = () => { document.querySelectorAll('.gg-notif').forEach(n => n.remove()); };
+  const texts = (sel) => [...document.querySelectorAll(sel)].map(n => (n.textContent || '').trim()).join('|');
+  const modal = () => [...document.querySelectorAll('.gg-modal-overlay')].pop();
+  const confirmBarText = () => texts('.gg-cbar .gg-banner');
+  const settleOp = async (opId, kind, extra) => {
+    window.__send({ t: 'opResult', opId, kind, ok: true, ...extra });
+    await twoFrames(); await sleep(60);
+  };
+  /** 工具栏 Push → 落后确认框 → 「拉取并推送」：返回这次链的 pull 序号 */
+  const startChain = async () => {
+    document.querySelector('.gg-tb-btn[data-kind="push"]')?.click();
+    await twoFrames(); await sleep(80);
+    const btn = modal()?.querySelector('.gg-modal-btns .gg-btn.primary');
+    if (!btn) return -1;
+    btn.click();
+    await twoFrames(); await sleep(80);
+    return pullCount();
+  };
+
+  // ---------- C1：pull 在途 / opResult 之后的非落定帧不消费；落定帧才续推 ----------
+  clearNotifs();
+  await startChain();                                   // 链条在途（pull 序号 1）
+  window.__send({ t: 'opProgress', opId: 1, kind: 'pull', text: '' });
+  await twoFrames(); await sleep(40);
+  await sendWork('clean');                              // 在途期间的抢跑帧
+  ok('C1a-in-flight-frame-not-consumed', pushCount() === 0 && !/网络操作进行中/.test(texts('.gg-notif.warn')),
+    'push=' + pushCount() + ' toast=' + texts('.gg-notif.warn'));
+  await settleOp(1, 'pull');                            // pull 成功
+  await sendWork('clean');
+  await sendWork('clean');                              // opResult 之后到达的非落定帧
+  ok('C1b-post-op-frames-not-consumed', pushCount() === 0, 'push=' + pushCount());
+  await sendWork('clean', true);                        // 落定帧
+  ok('C1c-settled-frame-auto-pushes', pushCount() === 1 && sentOf('op:push')[0]?.args?.branch === 'HEAD:main',
+    JSON.stringify(sentOf('op:push')[0]?.args));
+  await sendWork('clean', true);                        // 再来一帧落定：不重复推
+  ok('C1d-push-once', pushCount() === 1, 'push=' + pushCount());
+  await settleOp(2, 'push');
+  clearNotifs();
+
+  // ---------- C2：冲突裁决 ----------
+  await sendState();
+  const p2 = startChain();
+  await p2;
+  window.__send({ t: 'opProgress', opId: 3, kind: 'pull', text: '' });
+  await twoFrames();
+  window.__send({ t: 'opResult', opId: 3, kind: 'pull', ok: false, message: 'Pull 失败' });
+  await twoFrames(); await sleep(60);
+  clearNotifs();
+  await sendWork('clean');                              // 旧实现在这里就把链条作废了
+  ok('C2a-non-settled-clean-frame-keeps-chain', pushCount() === 1);
+  await sendWork('conflict', true);                     // 落定帧：冲突
+  ok('C2b-settled-conflict-frame-pauses-chain', pushCount() === 1 && /拉取产生冲突/.test(texts('.gg-notif.warn')),
+    'toast=' + texts('.gg-notif.warn'));
+  ok('C2c-no-confirm-bar-while-conflicts', !/冲突已解决/.test(confirmBarText()), confirmBarText());
+  await sendWork('done');                               // 合并完成（非落定帧）
+  ok('C2d-confirm-bar-after-merge', pushCount() === 1 && /冲突已解决并完成合并/.test(confirmBarText()), confirmBarText());
+  document.querySelector('.gg-cbar .gg-btn.small.ghost')?.click();   // 暂不
+  await twoFrames(); await sleep(60);
+
+  // ---------- C3：非冲突失败 → 落定帧干净 → 作废 ----------
+  await sendState();
+  await sendWork('clean');
+  clearNotifs();
+  await startChain();                                   // pull 序号 4
+  window.__send({ t: 'opProgress', opId: 4, kind: 'pull', text: '' });
+  await twoFrames();
+  window.__send({ t: 'opResult', opId: 4, kind: 'pull', ok: false, message: 'Pull 失败', outputTail: 'error: Your local changes to the following files would be overwritten by merge' });
+  await twoFrames(); await sleep(60);
+  clearNotifs();
+  const before3 = pushCount();
+  await sendWork('clean', true);
+  ok('C3a-failed-pull-aborts', pushCount() === before3, 'push=' + pushCount());
+  await sendWork('clean', true);
+  ok('C3b-no-late-push', pushCount() === before3, 'push=' + pushCount());
+
+  // ---------- C4：没有冲突却仍有合并在进行 → 保守作废 ----------
+  await sendState();
+  await sendWork('clean');
+  clearNotifs();
+  await startChain();                                   // pull 序号 5
+  window.__send({ t: 'opProgress', opId: 5, kind: 'pull', text: '' });
+  await twoFrames();
+  await settleOp(5, 'pull');
+  const before4 = pushCount();
+  await sendWork('active', true);
+  ok('C4a-active-without-conflicts-aborts', pushCount() === before4, 'push=' + pushCount());
+  await sendWork('clean', true);
+  ok('C4b-no-push-after-abort', pushCount() === before4, 'push=' + pushCount());
+
+  finish(fails.length ? 'FAIL:' + fails.join('|') : 'PASS');
+})();
+</script>
+</body>
+</html>

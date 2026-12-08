@@ -105,10 +105,11 @@
     });
     await twoFrames(); await sleep(120);
   };
-  const sendWork = async (repoId = 'r1') => {
+  const sendWork = async (repoId = 'r1', settled = false) => {
     window.__send({
       t: 'workState',
       state: { repoId, staged: [], unstaged: [], conflicts: [], dirtyCount: 0, merging: false, mergeActive: false, headShortSha: 'aaaaaaa', headSubject: 's', headDate: '' },
+      ...(settled ? { settled: true } : {}),   // #109：落定帧才参与续推链裁决
     });
     await twoFrames(); await sleep(60);
   };
@@ -212,7 +213,7 @@
   ok('T5c-settled-frame-continues', sentOf('op:pull').length === pulls0 + 1, 'pull=' + sentOf('op:pull').length);
   await opDone(3, 'pull');
   n0 = sentCount();
-  await sendWork();
+  await sendWork('r1', true);                                     // 落定帧（#109：续推链只认它）
   ok('T5d-auto-push-after-clean-pull', sentCount() > n0 && last('op:push')?.args?.branch === 'HEAD:stale', JSON.stringify(last('op:push')?.args));
   await opDone(4, 'push');
 
