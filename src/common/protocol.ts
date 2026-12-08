@@ -156,7 +156,13 @@ export type ExtEvent =
   | { t: 'themeChanged' }
   | { t: 'projectsChanged'; projects: ProjectInfo[]; activeProjectIds: string[] }
   // 工作副本（Commit 功能）
-  | { t: 'workState'; state: WorkState }
+  | {
+    t: 'workState'; state: WorkState;
+    /** #109：pull 落定帧——宿主在 pull 的 opResult 之后专门补算的一帧，内容与上一帧相同也会推。
+     *  webview 的续推链 / 冲突挂起链只认带标记的帧做裁决：pull 仍在途时到达的帧、落定前就开始算的
+     *  旧快照都不带标记，提前消费会把链条弄丢或误判 */
+    settled?: boolean;
+  }
   | { t: 'showWork' }
   // Pull 摘要（v0.13；#31 起仅 Pull 合并完成触发——fetch 静默更新徽标/提交图不弹摘要）；
   // stat 为文件工作区现状（键=文件路径，重命名取新路径；Issue #29 三态：

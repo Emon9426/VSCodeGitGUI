@@ -35,7 +35,10 @@ const path = require('path');
     'harness-pullfrom.html', 'harness-push-boundary.html', 'harness-detail-dblclick.html',
     // Issue #115：侧栏「推送此分支」所见即所得（非当前分支 refspec / 无上游确认 / 落后引导检出并拉取推送 /
     // 被拒分诊不作用于当前分支 / 重试沿用目标）
-    'harness-push-branch.html'];
+    'harness-push-branch.html',
+    // Issue #109：续推链 / 冲突挂起链的裁决只认 pull 落定帧（在途帧与 opResult 之后的非落定帧不消费、
+    // 冲突裁决不被「干净」旧快照作废、失败作废、合并未完成保守作废）
+    'harness-push-chain.html'];
   let fails = 0;
   // 命令行给了文件名则只跑这些（如 node test/e2e/run-harnesses.js harness-push-branch.html），否则跑全套
   const names = process.argv.slice(2).filter(a => /\.html$/.test(a));
