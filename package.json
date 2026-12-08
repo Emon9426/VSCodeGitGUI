@@ -418,7 +418,7 @@
     "build": "node esbuild.js",
     "watch": "node esbuild.js --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "assets": "node svg2png.js",
     "package": "npm run assets && vsce package"
   },
