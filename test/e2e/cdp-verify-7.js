@@ -15,7 +15,7 @@
  *  L6 清单③「拉取并推送」遇冲突：自动暂停并提示、不自动推 → 解决 + 完成合并 → 统一推送确认条 →
  *     点「推送」后远端 = 本地
  *  L7 清单②（Issue 原始根因）：再造一次冲突后，让 Fetch 挂在一个只接受连接不应答的远端上——
- *     网络道挂起期间，冲突行「我的」仍然即时反馈并完成（本地道不被网络道堵塞）
+ *     网络道挂起期间，冲突行「我的」仍然即时反馈并完成（本地道不被网络道堵塞）；取消这个 Fetch 立即生效（#146）
  *
  * 子进程安全形态与 gb-e2e-env.js 相同：git 调用逐项字面量路径与参数（无 shell、无外部输入）；
  * 页面侧 ws 地址取自本机 DevTools 端点，使用前校验固定前缀；视图按钮按 data-view 锚点定位（#125）。
@@ -305,11 +305,11 @@ const clickBarPush = (E) => E(`(() => { const b = [...document.querySelectorAll(
     check('L7d 网络挂起期间冲突行「我的」仍可点并即时反馈', r7.click === 'ok' && r7.optimisticMs >= 0 && r7.optimisticMs < 1000, JSON.stringify(r7));
     check('L7e 网络挂起期间 3 秒内解决完成（本地道不被网络道堵塞）', r7.resolved && r7.resolvedMs < 3000, r7.resolvedMs + 'ms');
     check('L7f 期间 Fetch 确实还挂着（模态仍在）', await E(`!!document.querySelector('.gg-net-overlay')`) === true);
-    // 取消挂起的 Fetch。观察项而非本脚本的断言：git 的辅助子进程握着管道时，取消要等它自己超时才落定，
-    // 模态不会立即收起——这是另一个缺陷（#146），不在 #7 的清单里；下一步断开黑洞连接后它随即收起
+    // 取消挂起的 Fetch（#146：此前 cancel 只结束 git.exe，握着管道的辅助子进程让操作迟迟不落定，模态最长挂 60 秒）
+    const tCancel = Date.now();
     await E(`(() => { const b = [...document.querySelectorAll('.gg-net-overlay button')].find(x => /取消|Cancel/i.test(x.textContent || '')); if (b) b.click(); return !!b; })()`);
-    const cancelledFast = await waitEval(E, `!document.querySelector('.gg-net-overlay')`, 3000);
-    console.log('OBS  | L7g 取消后网络模态 3 秒内收起: ' + cancelledFast + '（#146）');
+    const cancelled = await waitEval(E, `!document.querySelector('.gg-net-overlay') && document.querySelector('[data-kind=fetch]')?.classList.contains('busy') !== true`, 5000);
+    check('L7g 取消 Fetch 后网络模态立即收起、Fetch 按钮恢复（#146）', cancelled && Date.now() - tCancel < 3000, (Date.now() - tCancel) + 'ms');
   } finally {
     for (const s of sockets) s.destroy();
     await new Promise(resolve => blackhole.close(() => resolve()));
