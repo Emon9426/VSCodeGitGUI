@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>e2e</title>
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+</style>
+<!-- mock VS Code API：必须先于 webview.js 定义 -->
+<script>
+  window.__sent = [];
+  window.__result = 'pending';
+  window.__send = (msg) => window.postMessage(msg, '*');
+  window.acquireVsCodeApi = () => ({
+    postMessage: (m) => { window.__sent.push(m); },
+    getState: () => undefined,
+    setState: () => undefined,
+  });
+</script>
+<link rel="stylesheet" href="../../out/webview.css">
+</head>
+<body>
+<div id="app" class="root"></div>
+<script src="../../out/webview.js"></script>
+<script>
+/**
+ * Issue #7 实测发现的缺陷：冲突解决 + 完成合并后的「统一推送确认条」被状态刷新立刻收走。
+ * 确认条复用提交后的推送询问条组件，而每次 repoState / workState 到达都会调 autoHidePushq()——
+ * 规则是「工作区干净即让位」。完成合并后工作区必然干净，于是确认条刚显示就被紧随其后的刷新帧收走
+ * （仓库越小刷新越快，用户根本看不到），「拉取并推送」遇冲突的链条在最后一步静默丢了推送意图。
+ *
+ *  B1 冲突链条走到「合并完成」→ 确认条出现
+ *  B2 随后到达 repoState（完成合并后宿主必发）与 workState（干净）——确认条必须还在（修复前被收走）
+ *  B3 工作视图手动刷新（work.state 响应路径同样经过 autoHidePushq）后仍在
+ *  B4 点「暂不」才收起
+ *  B5 已无可推（上游存在且领先 0）才让位
+ *  B6 「提交后询问」的原有规则不变：询问条在工作区变干净时让位
+ *  B7 侧栏切仓库：确认条随原仓库的推送意图一起作废
+ */
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const finish = (r) => { window.__result = r; document.title = 'e2e:' + r; };
+  const fails = [];
+  const ok = (name, cond, detail) => { if (!cond) fails.push(name + (detail ? '(' + detail + ')' : '')); };
+
+  for (let i = 0; i < 100 && !window.__sent.some(m => m && m.t === 'bootstrap'); i++) await sleep(50);
+  if (!window.__sent.some(m => m && m.t === 'bootstrap')) { finish('FAIL: no bootstrap'); return; }
+
+  window.__send({
+    t: 'ready',
+    config: {
+      language: 'zh-CN', dateFormat: 'datetime', rowHeightPx: 24, graphStyle: 'curved',
+      graphColumnWidth: 180, maxTagChips: 2, showRemoteChips: true, detailPanelPosition: 'bottom',
+      commitPageSize: 500, maxAutoLoad: 20000, fetchPrune: true, branchGroupByPrefix: false,
+      defaultPullStrategy: 'merge', logOrder: 'topo', aiEnabled: false, aiLanguage: 'auto',
+      aiLearnFromHistory: false, aiUseWorkspaceInstructions: false, commitClearMessage: true,
+      commitPushAfter: false, startView: 'graph', autoPullOnReject: false,
+    },
+    repos: [{ id: 'r1', name: 'demo', root: 'D:/demo' }, { id: 'r2', name: 'two', root: 'D:/two' }],
+    language: 'zh-CN', colWidths: undefined, selectedSha: undefined, version: 'e2e',
+  });
+  await twoFrames();
+
+  const sha = (c) => c.repeat(40);
+  /** repoState：behind>0 触发落后确认框；ahead=合并后未推的提交数；headSha 用来模拟切分支 / 重置 */
+  const sendState = async (opts = {}) => {
+    const { behind = 2, ahead = 1, repoId = 'r1', headSha = 'a' } = opts;
+    const two = repoId === 'r2';
+    const br = (name, x) => ({ name, fullName: 'refs/heads/' + name, sha: sha(headSha), subject: 's', isHead: true, upstream: 'origin/' + name, ...x });
+    window.__send({
+      t: 'repoState',
+      state: {
+        repoId,
+        head: { sha: sha(headSha), branch: two ? 'r2main' : 'main', detached: false },
+        branches: two ? [br('r2main', { ahead: 0, behind: 0 })] : [br('main', { ahead, behind })],
+        remotes: [{ name: 'origin', branches: [] }], tags: [], status: { dirtyCount: 0 },
+        filterRef: null, logFilter: { authors: [], since: '', until: '', noMerges: false },
+        commits: [], commitsLoaded: 0, hasMore: false, stateVersion: 1,
+      },
+    });
+    await twoFrames(); await sleep(100);
+  };
+  /** workState：clean / conflict / staged；headShort 为这一帧的 HEAD 短 sha（a×7 = 合并提交） */
+  const sendWork = async (kind, settled, repoId = 'r1', headShort = 'aaaaaaa') => {
+    const conflict = kind === 'conflict';
+    const staged = kind === 'staged';
+    const state = {
+      repoId,
+      staged: staged ? [{ path: 'a.txt', status: 'M' }] : [],
+      unstaged: conflict ? [{ path: 'a.txt', status: 'U' }] : [],
+      conflicts: conflict ? [{ path: 'a.txt', conflictCode: 'UU' }] : [],
+      dirtyCount: conflict || staged ? 1 : 0,
+      merging: conflict, mergeActive: conflict,
+      headShortSha: headShort, headSubject: 's', headDate: '',
+    };
+    window.__send({ t: 'workState', state, ...(settled ? { settled: true } : {}) });
+    await twoFrames(); await sleep(50);
+  };
+  await sendState();
+  await sendWork('clean');
+
+  /** 提交栏里的推送横幅（提交后询问 / 冲突解决确认共用同一组件）是否可见、是哪一种 */
+  const barEl = () => document.querySelector('.gg-cbar .gg-banner.success');
+  const anyBarOn = () => !!barEl() && !barEl().classList.contains('hidden');
+  const barOn = () => anyBarOn() && /冲突已解决并完成合并|Conflicts resolved/i.test(barEl().textContent || '');
+  const barText = () => [...document.querySelectorAll('.gg-cbar .gg-banner.success')].map(b => (b.textContent || '').trim()).join('|');
+  const modal = () => [...document.querySelectorAll('.gg-modal-overlay')].pop();
+  const clearNotifs = () => { document.querySelectorAll('.gg-notif').forEach(n => n.remove()); };
+  const sentOf = (cmd) => window.__sent.filter(m => m && m.cmd === cmd);
+  const lastSent = (cmd) => [...sentOf(cmd)].pop();
+  let opSeq = 100;
+  /** 走一遍「推送被落后确认拦截 → 拉取并推送 → 冲突 → 挂起 → 合并完成」，停在确认条应出现处 */
+  const armResolveBar = async () => {
+    await sendState();
+    await sendWork('clean');
+    clearNotifs();
+    document.querySelector('.gg-tb-btn[data-kind="push"]')?.click();
+    await twoFrames(); await sleep(80);
+    modal()?.querySelector('.gg-modal-btns .gg-btn.primary')?.click();     // 拉取并推送
+    await twoFrames(); await sleep(60);
+    const op = ++opSeq;
+    window.__send({ t: 'opProgress', opId: op, kind: 'pull', text: '' });
+    await twoFrames();
+    window.__send({ t: 'opResult', opId: op, kind: 'pull', ok: false, message: 'Pull 失败' });
+    await twoFrames(); await sleep(50);
+    await sendWork('conflict', true);          // 落定帧：冲突 → 挂起链
+    clearNotifs();
+    await sendWork('done');                    // 合并已完成（非落定帧）
+  };
+
+  // ---------- B1：确认条出现 ----------
+  await armResolveBar();
+  ok('B1-resolve-bar-shown', barOn(), barText());
+
+  // ---------- B2：紧随其后的 repoState / workState 刷新帧不能把它收走 ----------
+  await sendState({ behind: 0, ahead: 2 });    // 完成合并后宿主强制重推的 repoState
+  await sendWork('clean');                     // 以及新算出来的干净 workState
+  await sendWork('clean');
+  ok('B2-survives-refresh-frames', barOn(), barText());
+
+  // ---------- B3：工作视图手动刷新（work.state 响应路径）后仍在 ----------
+  {
+    const refresh = [...document.querySelectorAll('.gg-work .gg-icon-btn')].find(b => /刷新|Refresh/i.test(b.title || b.getAttribute('aria-label') || ''));
+    if (refresh) {
+      const n0 = sentOf('work.state').length;
+      refresh.click();
+      await twoFrames(); await sleep(60);
+      const req = [...sentOf('work.state')].pop();
+      if (sentOf('work.state').length > n0 && req) window.__send({ t: 'res', id: req.id, ok: true, data: { repoId: 'r1', staged: [], unstaged: [], conflicts: [], dirtyCount: 0, merging: false, mergeActive: false, headShortSha: 'aaaaaaa', headSubject: 's', headDate: '' } });
+      await twoFrames(); await sleep(60);
+      ok('B3-survives-manual-work-refresh', sentOf('work.state').length > n0 && barOn(), 'rpc=' + (sentOf('work.state').length - n0) + ' bar=' + barText());
+    } else {
+      ok('B3-survives-manual-work-refresh', false, '未找到工作视图的刷新按钮');
+    }
+  }
+
+  // ---------- B3b / B3c（独立评审建议）：该收的时候仍要收 ----------
+  await armResolveBar();
+  ok('B3b-a-bar-shown', barOn(), barText());
+  await sendState({ headSha: 'b' });            // 同仓库切了分支 / 重置：repoState 的 HEAD 已不是弹出时的那一个
+  ok('B3b-head-changed-hides', !anyBarOn(), barText());
+  await armResolveBar();
+  ok('B3b-b-bar-shown', barOn(), barText());
+  await sendWork('clean', false, 'r1', 'bbbbbbb');   // workState 路径的 HEAD 变化
+  ok('B3b-workstate-head-changed-hides', !anyBarOn(), barText());
+  await armResolveBar();
+  ok('B3c-a-bar-shown', barOn(), barText());
+  await sendWork('conflict');                   // 又开始了一次合并：「冲突已解决」的文案已不成立
+  ok('B3c-new-merge-hides', !anyBarOn(), barText());
+  await sendWork('done');                       // 收尾：清掉合并态
+  await armResolveBar();                        // 重新弹出，供 B4 点「暂不」
+  ok('B4a-bar-shown', barOn(), barText());
+
+  // ---------- B4：点「暂不」才收起 ----------
+  document.querySelector('.gg-cbar .gg-banner.success .gg-btn.small.ghost')?.click();
+  await twoFrames(); await sleep(60);
+  ok('B4-not-now-hides', !anyBarOn());
+
+  // ---------- B5：已无可推才让位 ----------
+  await armResolveBar();
+  ok('B5a-bar-shown-again', barOn(), barText());
+  await sendState({ behind: 0, ahead: 0 });    // 上游存在且领先 0：没有可推的东西了
+  ok('B5b-nothing-to-push-hides', !anyBarOn(), barText());
+
+  // ---------- B6：「提交后询问」的原有规则不变 ----------
+  await sendState({ behind: 0, ahead: 0 });
+  await sendWork('staged');
+  {
+    const input = document.querySelector('.gg-cbar-input');
+    if (input) { input.value = 'e2e commit'; input.dispatchEvent(new Event('input', { bubbles: true })); }
+    await twoFrames(); await sleep(60);
+    const n0 = sentOf('work.commit').length;
+    document.querySelector('.gg-cbar-commit')?.click();
+    await twoFrames(); await sleep(60);
+    const req = [...sentOf('work.commit')].pop();
+    if (sentOf('work.commit').length > n0 && req) window.__send({ t: 'res', id: req.id, ok: true, data: { ok: true, shortSha: 'abc1234', dirty: 1 } });
+    await twoFrames(); await sleep(80);
+    const askText = barText();
+    ok('B6a-ask-bar-shown-after-commit', sentOf('work.commit').length > n0 && anyBarOn() && /已提交|Committed/i.test(askText), askText);
+    await sendWork('clean');                   // 工作区变干净 → 询问条让位（干净空态自带推送按钮）
+    ok('B6b-ask-bar-yields-when-clean', !anyBarOn(), barText());
+  }
+
+  // ---------- B7：侧栏切仓库 → 确认条随原仓库的推送意图作废 ----------
+  await armResolveBar();
+  ok('B7a-bar-shown', barOn(), barText());
+  {
+    const sel = document.querySelector('.gg-repo-sel');
+    if (sel) { sel.value = 'r2'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    await twoFrames(); await sleep(80);
+    ok('B7b-repo-switch-dismisses', !anyBarOn(), barText());
+  }
+
+  finish(fails.length ? 'FAIL:' + fails.join('|') : 'PASS');
+})();
+</script>
+</body>
+</html>

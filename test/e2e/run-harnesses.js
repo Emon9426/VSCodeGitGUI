@@ -38,7 +38,10 @@ const path = require('path');
     'harness-push-branch.html',
     // Issue #109：续推链 / 冲突挂起链的裁决只认 pull 落定帧（在途帧与 opResult 之后的非落定帧不消费、
     // 冲突裁决不被「干净」旧快照作废、失败作废、合并未完成保守作废）
-    'harness-push-chain.html'];
+    'harness-push-chain.html',
+    // Issue #7：冲突解决 + 完成合并后的推送确认条不被状态刷新收走（提交后询问的原有让位规则不变、
+    // 已无可推才让位、换仓库收起）
+    'harness-push-resolve-bar.html'];
   let fails = 0;
   // 命令行给了文件名则只跑这些（如 node test/e2e/run-harnesses.js harness-push-branch.html），否则跑全套
   const names = process.argv.slice(2).filter(a => /\.html$/.test(a));
