@@ -110,8 +110,9 @@ export function buildCreatePrUrl(input: PrUrlInput): string | null {
         ? `${parsed.web}/-/merge_requests/new?merge_request[source_branch]=${f}&merge_request[target_branch]=${t}`
         : `${parsed.web}/-/merge_requests/new?merge_request[source_branch]=${f}`;
     case 'azure':
+      // 创建页为 pullrequestcreate（单数）；复数形态 404
       return t
-        ? `${parsed.web}/pullrequestscreate?sourceRef=${f}&targetRef=${t}`
-        : `${parsed.web}/pullrequestscreate?sourceRef=${f}`;
+        ? `${parsed.web}/pullrequestcreate?sourceRef=${f}&targetRef=${t}`
+        : `${parsed.web}/pullrequestcreate?sourceRef=${f}`;
   }
 }

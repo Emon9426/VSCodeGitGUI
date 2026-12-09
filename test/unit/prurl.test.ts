@@ -45,7 +45,7 @@ describe('buildCreatePrUrl', () => {
   });
   it('Azure：sourceRef/targetRef', () => {
     expect(buildCreatePrUrl({ remoteUrl: 'https://org@dev.azure.com/org/p/_git/r', from: 'dev/26R1', to: 'main' }))
-      .toBe('https://dev.azure.com/org/p/_git/r/pullrequestscreate?sourceRef=dev%2F26R1&targetRef=main');
+      .toBe('https://dev.azure.com/org/p/_git/r/pullrequestcreate?sourceRef=dev%2F26R1&targetRef=main');
   });
   it('自定义模板优先：{from}/{to} 替换；需 {to} 而未知时退回自动', () => {
     expect(buildCreatePrUrl({ remoteUrl: 'https://x/y', from: 'f', to: 't', template: 'https://ex.com/pr?src={from}&dst={to}' }))
