@@ -12,6 +12,7 @@ import type { Commit, FileEntry, LogFilter, MergeSessionAny, ProjectInfo, PullFi
 import { applyProjectOrder } from '../common/projects';
 import { parsePushRef, safeRefPart } from '../common/pushRef';
 import { createPump } from './workPump';
+import { applyMergeSave } from './mergeSave';
 import { RENAME_SEP } from '../common/models';
 import type { ColWidths, ConfigDto, ExtEvent, ExtResponse, FixStepDto, OpKind, WVRequest } from '../common/protocol';
 import { GitError, GitExecutor, isGitError } from '../git/executor';
@@ -720,7 +721,7 @@ export class GraphPanel {
         this.mergeResolveSide(String(args.path ?? ''), args.side === 'theirs');
         return null;
       case 'merge.save':
-        return this.mergeSaveFile(String(args.path ?? ''), String(args.content ?? ''));
+        return this.mergeSaveFile(String(args.path ?? ''), String(args.content ?? ''), args.stage === true);
       case 'merge.deleteAccept':
         this.mergeDeleteAccept(String(args.path ?? ''), args.side === 'theirs');
         return null;
@@ -1815,13 +1816,14 @@ export class GraphPanel {
     this.workResolveConflict([relPath], this.sideToOurs(sideTheirs, root));
   }
 
-  /** 以合并后的代码为准：原子写回工作副本 + add（决议 #2：写回即暂存，完成合并在 merge.finish 确认后） */
-  private async mergeSaveFile(relPath: string, content: string): Promise<{ ok: true }> {
+  /** 以合并后的代码为准：原子写回工作副本；stage=true（完成合并）才 add，部分落盘保持 UU 冲突态 */
+  private async mergeSaveFile(relPath: string, content: string, stage: boolean): Promise<{ ok: true }> {
     const abs = this.safeJoin(this.currentRoot(), relPath);
     const tmp = abs + '.gitboard-merge';
-    fs.writeFileSync(tmp, content, 'utf8');
-    fs.renameSync(tmp, abs);
-    this.startWorkOp({ kind: 'stage', paths: [relPath] });
+    applyMergeSave(content, stage, {
+      writeAtomic: (c) => { fs.writeFileSync(tmp, c, 'utf8'); fs.renameSync(tmp, abs); },
+      stage: () => this.startWorkOp({ kind: 'stage', paths: [relPath] }),
+    });
     return { ok: true };
   }
 

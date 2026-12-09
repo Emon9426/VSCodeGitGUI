@@ -233,7 +233,7 @@ export type WVCommand =
   // 合并解决器（v0.10）
   | 'merge.session'         // { path } -> MergeSessionAny（文本/二进制/超限三态）
   | 'merge.resolve'         // { path, side: 'mine'|'theirs' }（语义侧二选一，扩展侧按 mergeKind 映射 --ours/--theirs）
-  | 'merge.save'            // { path, content }（以合并后为准：原子写回 + add）
+  | 'merge.save'            // { path, content, stage }（原子写回；stage=true 完成合并时 add，false 只写回保持冲突态）
   | 'merge.deleteAccept'    // { path, side: 'mine'|'theirs' }（一方删除场景：保留现存侧 / 采纳删除）
   | 'merge.finish'          // {}（完成合并：merge→commit --no-edit；rebase→rebase --continue）
   | 'merge.abort'           // {}（merge --abort / rebase --abort 按 mergeKind）
