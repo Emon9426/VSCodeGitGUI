@@ -322,7 +322,10 @@ const HUNK_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/;
 export function countDiffLines(text: string): number {
   let seenHunk = false;
   let count = 0;
-  for (const line of text.split('\n')) {
+  // git stdout 以换行结束；末尾空串不是差异行，否则会虚增一行并触发幽灵行
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  for (const line of lines) {
     if (!seenHunk) { if (HUNK_RE.test(line)) seenHunk = true; continue; }
     count++;
   }
@@ -334,7 +337,10 @@ export function parseUnifiedDiff(text: string): UnifiedDiff {
   let cur: DiffHunk | null = null;
   let oldNo = 0;
   let newNo = 0;
-  for (const line of text.split('\n')) {
+  // 同 countDiffLines：末尾换行产生的空串不是上下文行（否则每份 diff 末尾多一行带行号的空白）
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  for (const line of lines) {
     const m = HUNK_RE.exec(line);
     if (m) {
       cur = { header: line, oldStart: Number(m[1]), newStart: Number(m[2]), lines: [] };

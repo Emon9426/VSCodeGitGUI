@@ -121,6 +121,26 @@ describe('parseFiles / parseUnifiedDiff', () => {
     expect(h.lines[2].newNo).toBe(2);
     expect(h.lines.every(l => l.text !== undefined)).toBe(true);
   });
+
+  it('git 输出末尾换行不产生幽灵空上下文行（回归）', () => {
+    // exec stdout 的真实形态：最后一行以 \n 结束，split 后多出一个空串
+    const text = [
+      'diff --git a/a.ts b/a.ts',
+      'index 111..222 100644',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1,2 +1,2 @@',
+      ' keep',
+      '-old',
+      '+new',
+      '',
+    ].join('\n');
+    expect(countDiffLines(text)).toBe(3);          // 只数 ctx/del/add 三行，不数末尾空串
+    const d = parseUnifiedDiff(text);
+    expect(d.hunks).toHaveLength(1);
+    expect(d.hunks[0].lines.map(l => l.kind)).toEqual(['ctx', 'del', 'add']);
+    expect(d.hunks[0].lines.map(l => l.text)).toEqual(['keep', 'old', 'new']);
+  });
 });
 
 describe('parseStatusEntries（porcelain -z 状态矩阵）', () => {
