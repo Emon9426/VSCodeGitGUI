@@ -104,6 +104,10 @@ describe('validateStep：confirm 级（不可逆/覆盖类）', () => {
     expect(spec('git push --force-with-lease origin main'))
       .toEqual({ kind: 'push', remote: 'origin', branch: 'main', forceWithLease: true });
   });
+  it('push 的 + 前缀 refspec 是强推标记 → copy（只能走 force-with-lease）', () => {
+    expect(lv('git push origin +main')).toBe('copy');
+    expect(lv('git push origin +refs/heads/main:main')).toBe('copy');
+  });
 });
 
 describe('validateStep：copy 级与注入样例（永不执行）', () => {

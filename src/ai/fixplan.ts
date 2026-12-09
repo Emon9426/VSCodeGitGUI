@@ -89,12 +89,12 @@ export function parseFixBlock(text: string): FixStepRaw[] | null {
 
 const COPY: ValidatedStep = { level: 'copy' };
 const SHELL_META = /[;&|<>`$\\]/;
-/** ref/remote/branch/sha 位置参数：禁止以 - 开头（防旗标注入）、禁 .. 区间、长度 ≤120 */
+/** ref/remote/branch/sha 位置参数：禁止以 - 开头（防旗标注入）、禁止 + 前缀（refspec 强推标记）、禁 .. 区间、长度 ≤120 */
 const REF_RE = /^(?!-)[A-Za-z0-9._/@+~^]{1,120}$/;
 /** add 的路径参数：不以 - 开头，长度 ≤200（引号包裹的空格已由 splitArgv 归一为单 token） */
 const PATH_RE = /^(?!-)[^;&|<>`$\\]{1,200}$/;
 
-const isRef = (s: string): boolean => REF_RE.test(s) && !s.includes('..');
+const isRef = (s: string): boolean => REF_RE.test(s) && !s.includes('..') && !s.startsWith('+');
 
 /** 本地独立分级：argv[0] 必须 git；子命令 + 旗标逐项枚举，未知即降级 copy */
 export function validateStep(cmd: string): ValidatedStep {
