@@ -42,6 +42,48 @@ export async function discoverRepos(executor: GitExecutor, workspaceFolders: rea
 let detectInflight: { key: string; p: Promise<GitExecutor> } | undefined;
 let detectCached: { key: string; executor: GitExecutor } | undefined;
 
+/**
+ * 共享仓库发现（T3）：侧栏树与主面板共用一次 discover——in-flight 去重 + 成功缓存，
+ * 失败不缓存。键 = 配置的 gitPath + 工作区根列表，工作区/配置变化时由调用方失效。
+ */
+const discoverInflight = new Map<string, Promise<RepoMeta[]>>();
+const discoverCached = new Map<string, RepoMeta[]>();
+
+function discoverKey(configured: string, workspaceFolders: readonly { uri: { fsPath: string } }[]): string {
+  return [configured, ...workspaceFolders.map(f => f.uri.fsPath)].join('\u0000');
+}
+
+export function sharedDiscoverRepos(
+  executor: GitExecutor,
+  workspaceFolders: readonly { uri: { fsPath: string } }[],
+  configured = '',
+): Promise<RepoMeta[]> {
+  const key = discoverKey(configured, workspaceFolders);
+  const cached = discoverCached.get(key);
+  if (cached) return Promise.resolve(cached);
+  const inflight = discoverInflight.get(key);
+  if (inflight) return inflight;
+  const p = discoverRepos(executor, workspaceFolders).then(
+    metas => {
+      discoverCached.set(key, metas);
+      discoverInflight.delete(key);
+      return metas;
+    },
+    err => {
+      discoverInflight.delete(key);   // 失败不缓存：下次重试
+      throw err;
+    },
+  );
+  discoverInflight.set(key, p);
+  return p;
+}
+
+/** 工作区根列表或 gitPath 变化：丢弃共享发现缓存（下次调用重新发现）。 */
+export function invalidateSharedDiscover(): void {
+  discoverCached.clear();
+  discoverInflight.clear();
+}
+
 export function sharedDetect(configured: string, builtin: string | undefined): Promise<GitExecutor> {
   const key = configured || '';
   if (detectCached && detectCached.key === key) return Promise.resolve(detectCached.executor);

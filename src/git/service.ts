@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Commit, CommitDetail, DiffPayload, FileChange, FileEntry, LogFilter, PullSummaryEntry, RepoState, DiffLine, DiffHunk } from '../common/models';
 import { GitError, type GitExecutor } from './executor';
+import { recordStatus, sharedStatusRun } from './statusScan';
 import { applyPushFlags, unpushedShasOf } from './pushState';
 import {
   LOG_FORMAT, SUMMARY_FORMAT, EACH_REF_FORMAT, parseLog, parseSummaryLog, parseForEachRef, parseFiles, parseStatus, parseStatusZ,
@@ -110,13 +111,20 @@ export class GitService {
 
   async statusOf(root: string): Promise<StatusInfo> {
     const r = await this.exec.run(root, ['status', '--porcelain=v1', '-b']);
-    return parseStatus(r.stdout);
+    const info = parseStatus(r.stdout);
+    recordStatus(root, { branch: info.branch, detached: info.detached, dirtyCount: info.dirtyCount });
+    return info;
   }
 
   /** 一次 status 同时产出分支信息 + 文件矩阵（v0.7.2：替代 -b / -z 各跑一次） */
   async statusFullOf(root: string): Promise<{ info: StatusInfo; entries: FileEntry[]; merging: boolean }> {
-    const r = await this.exec.run(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']);
-    return parseStatusZ(r.stdout);
+    // T6：与树侧角标扫描共享同一 status 进程（同仓并发单飞）
+    const stdout = await sharedStatusRun(root, async () =>
+      (await this.exec.run(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all'])).stdout);
+    const parsed = parseStatusZ(stdout);
+    // 写入短期共享缓存，树侧角标扫描可直接命中（只写不读，面板永远拿新鲜值）
+    recordStatus(root, { branch: parsed.info.branch, detached: parsed.info.detached, dirtyCount: parsed.info.dirtyCount });
+    return parsed;
   }
 
   async headShaOf(root: string): Promise<string | null> {
