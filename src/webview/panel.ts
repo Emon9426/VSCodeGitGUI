@@ -16,12 +16,12 @@ import { applyMergeSave } from './mergeSave';
 import { RENAME_SEP } from '../common/models';
 import type { ColWidths, ConfigDto, ExtEvent, ExtResponse, FixStepDto, OpKind, WVRequest } from '../common/protocol';
 import { GitError, GitExecutor, isGitError } from '../git/executor';
-import { discoverRepos, repoIdOf, sharedDetect } from '../git/discovery';
+import { invalidateSharedDiscover, repoIdOf, sharedDetect, sharedDiscoverRepos } from '../git/discovery';
 import { GitService, EMPTY_TREE, SCAN_CAP, authorDateWindow, cleanAuthorName, fillScan } from '../git/service';
 import { FilesService, safeRelPath } from '../git/files';
 import { PullSummaryService } from '../git/summary';
 import { buildCreatePrUrl } from '../git/prurl';
-import { RepoWatcher } from '../git/watcher';
+import { acquireRepoWatch } from '../git/watcher';
 import { classifyMergeSession, detectMove, scopeStartRefs, semanticToOurs } from '../git/parse';
 import { OpRunner, type OpOutcome, type OpSpec, type PullStrategy } from '../ops/runner';
 import { OpVerifier, type VerifyResult } from '../ops/verify';
@@ -48,14 +48,16 @@ function warmRepos(): Promise<RepoMeta[]> {
     const configured = vscode.workspace.getConfiguration('gitboard').get<string>('gitPath', '') || '';
     reposWarm = (async () => {
       const executor = await sharedDetect(configured, builtinGitPath());
-      return discoverRepos(executor, vscode.workspace.workspaceFolders ?? []);
+      // T3：与侧栏树共用同一次仓库发现（in-flight 去重 + 成功缓存）
+      return sharedDiscoverRepos(executor, vscode.workspace.workspaceFolders ?? [], configured);
     })().catch(e => { reposWarm = undefined; throw e; });
   }
   return reposWarm;
 }
-/** 工作区根变化：预热结果失效（下次 ensureRepos/预热重新发现） */
+/** 工作区根变化：预热与共享发现结果失效（下次 ensureRepos/预热重新发现） */
 function invalidateWarmRepos(): void {
   reposWarm = undefined;
+  invalidateSharedDiscover();
 }
 
 function readConfig(): ConfigDto {
@@ -135,11 +137,19 @@ function sanitizeLogFilter(src: any): LogFilter {
   return { ref, scopeMode, includeRemote, authors, since, until, noMerges };
 }
 
+/** 面板状态事件（T4）：仓库级粒度，侧栏树按条目增量更新。字段缺省表示该维度未知。 */
+export interface RepoStateEvent {
+  repoId: string;
+  dirtyCount: number;
+  branch?: string;
+  detached?: boolean;
+}
+
 export class GraphPanel {
   private static current: GraphPanel | undefined;
 
-  /** 每次仓库状态刷新后通知（侧栏树监听以同步分支名） */
-  static readonly onDidStateChange = new vscode.EventEmitter<void>();
+  /** 每次仓库状态刷新后通知（侧栏树监听以同步分支名与角标） */
+  static readonly onDidStateChange = new vscode.EventEmitter<RepoStateEvent | undefined>();
   static readonly onDidState = GraphPanel.onDidStateChange.event;
 
   /**
@@ -173,7 +183,7 @@ export class GraphPanel {
   private filters = new Map<string, LogFilter>();
   private lastSelectedSha?: string;
   private stateVersions = new Map<string, number>();
-  private watchers = new Map<string, RepoWatcher>();
+  private watchers = new Map<string, { dispose(): void }>();
   private commitCache = new Map<string, Map<string, Commit>>();
   /** 各仓库已加载提交深度（同 filter 才复用）：refresh 时补页到此深度，列表不因刷新截断回首页 */
   private loadedCounts = new Map<string, { count: number; filterKey: string }>();
@@ -265,6 +275,8 @@ export class GraphPanel {
       vscode.workspace.onDidRenameFiles(e => this.scheduleWorkRefresh(e.files[0]?.newUri.fsPath)),
       vscode.workspace.onDidChangeConfiguration(e => {
         if (!e.affectsConfiguration('gitboard')) return;
+        // D-R4：gitPath 变化 → 预热与共享发现缓存失效（下次发现用新 git）
+        if (e.affectsConfiguration('gitboard.gitPath')) invalidateWarmRepos();
         this.config = readConfig();
         this.lang = resolveLang(this.config.language, vscode.env.language);
         this.t = createT(this.lang);
@@ -967,12 +979,12 @@ export class GraphPanel {
     this.watchers.get(repoId)?.dispose();
     this.watchers.delete(repoId);
     const root = this.roots.get(repoId)!;
-    const watcher = new RepoWatcher(
+    // T2/D-R3：与侧栏树共享同一仓库的 .git 监视（引用计数），避免两套句柄
+    const watcher = acquireRepoWatch(
       root,
       files => { this.onWatch(files); },
       message => { this.channel.appendLine(message); },
     );
-    watcher.start();
     this.watchers.set(repoId, watcher);
 
     await this.refresh();
@@ -1124,7 +1136,12 @@ export class GraphPanel {
         this.lastPostedFingerprint = fp;
         this.post({ t: 'repoState', state, settledOp });
         this.updateStatusBar();
-        GraphPanel.onDidStateChange.fire();
+        GraphPanel.onDidStateChange.fire({
+          repoId,
+          dirtyCount: state.status.dirtyCount,
+          branch: state.head.branch,
+          detached: state.head.detached,
+        });
       }
       this.channel.appendLine(`[refresh] repo=${repoId} head=${state.head.sha.slice(0, 7)} commits=${state.commits.length} pushed=${changed ? 'yes' : 'no(dedup)'} ${Math.round(Date.now() - t0)}ms`);
       // #109：刷新期间仓库又动过（操作 / watcher / 编辑器保存）→ buildState 顺带算出的 status 快照可能
@@ -1677,8 +1694,17 @@ export class GraphPanel {
     // 必达轮（pull 落定后的那一帧）即使内容没变也推：webview 的续推链 / 冲突挂起链靠这一帧裁决（#109）
     if (force || changed) {
       this.post({ t: 'workState', state, settled: force });
-      // 联动侧栏树：脏计数变化 → 活动栏图标角标随 tree.refresh() 更新
-      if (changed) GraphPanel.onDidStateChange.fire();
+      // 联动侧栏树：脏计数变化 → 活动栏图标角标随 tree.updateRepo() 增量更新
+      if (changed) {
+        const last = this.lastState;
+        const same = !!last && last.repoId === state.repoId;
+        GraphPanel.onDidStateChange.fire({
+          repoId: state.repoId,
+          dirtyCount: state.dirtyCount,
+          branch: same ? last!.head.branch : undefined,
+          detached: same ? last!.head.detached : undefined,
+        });
+      }
     }
     return state;
   }
