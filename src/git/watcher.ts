@@ -101,3 +101,57 @@ export class RepoWatcher {
     this.watchers = [];
   }
 }
+
+/**
+ * 共享 `.git` 监视（引用计数，T2/D-R3）：同一仓库只保留一个 RepoWatcher，
+ * 主面板与侧栏树各自订阅回调。最后一个订阅者释放时才真正关闭句柄。
+ */
+interface SharedWatch {
+  watcher: RepoWatcher;
+  listeners: Set<(files: string[]) => void>;
+  errorListeners: Set<(message: string) => void>;
+}
+
+const sharedWatches = new Map<string, SharedWatch>();
+
+function watchKey(root: string): string {
+  const norm = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[A-Za-z]:\//.test(norm) ? norm.toLowerCase() : norm;
+}
+
+export function acquireRepoWatch(
+  root: string,
+  onChange: (files: string[]) => void,
+  onError?: (message: string) => void,
+): { dispose(): void } {
+  const key = watchKey(root);
+  let entry = sharedWatches.get(key);
+  if (!entry) {
+    const listeners = new Set<(files: string[]) => void>();
+    const errorListeners = new Set<(message: string) => void>();
+    const watcher = new RepoWatcher(
+      root,
+      files => { for (const listener of [...listeners]) listener(files); },
+      message => { for (const listener of [...errorListeners]) listener(message); },
+    );
+    watcher.start();
+    entry = { watcher, listeners, errorListeners };
+    sharedWatches.set(key, entry);
+  }
+  const shared = entry;
+  shared.listeners.add(onChange);
+  if (onError) shared.errorListeners.add(onError);
+  let disposed = false;
+  return {
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      shared.listeners.delete(onChange);
+      if (onError) shared.errorListeners.delete(onError);
+      if (shared.listeners.size === 0) {
+        shared.watcher.dispose();
+        sharedWatches.delete(key);
+      }
+    },
+  };
+}
