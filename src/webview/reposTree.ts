@@ -8,7 +8,8 @@
  */
 import * as vscode from 'vscode';
 import { createT, resolveLang } from '../common/i18n';
-import { repoRootForPath, sumDirty } from '../common/repoMatch';
+import { repoRootForPath } from '../common/repoMatch';
+import { RepoEntriesModel, type RepoEntryView } from '../common/repoEntries';
 import type { RepoMeta } from '../common/models';
 import type { GitExecutor } from '../git/executor';
 import { invalidateSharedDiscover, sharedDetect, sharedDiscoverRepos } from '../git/discovery';
@@ -17,12 +18,7 @@ import { StatusScanScheduler, sharedStatusRun, type StatusSummary } from '../git
 import { acquireRepoWatch } from '../git/watcher';
 import { builtinGitPath } from '../webview/panel';
 
-interface RepoEntry {
-  meta: RepoMeta;
-  branch?: string;
-  detached?: boolean;
-  dirty?: number;   // 未提交改动文件数（含未跟踪/冲突），活动栏角标数据源
-}
+type RepoEntry = RepoEntryView;
 
 /** 面板状态事件（T4）：仓库级粒度，树侧只更新对应条目，不再触发全仓 status。 */
 export interface RepoStateEvent {
@@ -39,7 +35,7 @@ const FOCUS_RESCAN_TTL_MS = 5000;
 export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.emitter.event;
-  private entries: RepoEntry[] = [];
+  private readonly model = new RepoEntriesModel();
   private executor?: GitExecutor;
   private loading = false;
   private pendingRefresh = false;
@@ -89,14 +85,7 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
 
   /** T4：面板推送仓库级状态时只更新该条目。字段缺省表示该维度未知，保留原值。 */
   updateRepo(evt: RepoStateEvent): void {
-    const entry = this.entries.find(e => e.meta.id === evt.repoId);
-    if (!entry) return;
-    if (evt.detached !== undefined) {
-      entry.detached = evt.detached;
-      entry.branch = evt.detached ? undefined : evt.branch;
-    }
-    if (evt.branch !== undefined) entry.branch = evt.branch;
-    entry.dirty = evt.dirtyCount;
+    if (!this.model.updateRepo(evt)) return;
     this.applyBadge();
     this.emitter.fire();
   }
@@ -114,7 +103,7 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
     }
     if (epoch !== this.epoch) return;
     // 阶段 1：列表先出（分支/脏数暂缺），大仓库下侧栏不再等全仓 status
-    this.entries = metas.map(meta => ({ meta }));
+    this.model.reset(metas);
     this.syncWatchers(metas);
     this.applyBadge();
     this.emitter.fire();
@@ -151,11 +140,7 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
   }
 
   private applyStatus(root: string, info: StatusSummary): void {
-    const entry = this.entries.find(e => e.meta.root === root);
-    if (!entry) return;
-    entry.branch = info.branch;
-    entry.detached = info.detached;
-    entry.dirty = info.dirtyCount;
+    if (!this.model.applyStatus(root, info)) return;
     this.applyBadge();
     this.emitter.fire();
   }
@@ -180,8 +165,8 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
   }
 
   private scheduleFileRescan(paths: string[]): void {
-    if (!this.entries.length) return;
-    const roots = this.entries.map(e => e.meta.root);
+    if (!this.model.entries.length) return;
+    const roots = this.model.entries.map(e => e.meta.root);
     let matched = false;
     for (const p of paths) {
       const root = repoRootForPath(p, roots);
@@ -202,7 +187,7 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
   /** 活动栏图标角标：工作区全部仓库未提交改动文件总数（VS Code SCM 同语义） */
   private applyBadge(): void {
     if (!this.view) return;
-    const dirty = sumDirty(this.entries);
+    const dirty = this.model.totalDirty();
     if (dirty > 0) {
       const cfg = vscode.workspace.getConfiguration('gitboard');
       const t = createT(resolveLang(cfg.get('language', 'auto'), vscode.env.language));
@@ -224,8 +209,8 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
   }
 
   getChildren(): RepoEntry[] {
-    if (!this.entries.length && !this.loading) this.refresh();
-    return this.entries;
+    if (!this.model.entries.length && !this.loading) this.refresh();
+    return this.model.entries;
   }
 
   dispose(): void {
