@@ -2,7 +2,6 @@
  * 共享仓库发现（T3）：树与面板共用一次 discover，in-flight 去重 + 成功缓存 + 显式失效。
  */
 import * as path from 'path';
-import * as path from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invalidateSharedDiscover, sharedDiscoverRepos } from '../../src/git/discovery';
 

@@ -80,7 +80,11 @@ export class ReposTreeProvider implements vscode.TreeDataProvider<RepoEntry>, vs
       // C4：发现缓存超过 TTL 时同时失效共享发现与面板预热缓存，确保会话内新建仓库可被发现
       vscode.window.onDidChangeWindowState(e => {
         if (!e.focused) return;
-        if (this.loading) return;
+        if (this.loading) {
+          // CR-09：加载中焦点兜底排队补刷（加载结束后按合并逻辑补一次），不直接丢弃
+          this.refresh();
+          return;
+        }
         if (Date.now() - this.lastFullScanAt <= FOCUS_RESCAN_TTL_MS) return;
         if (Date.now() - this.lastDiscoverAt > DISCOVER_TTL_MS) GraphPanel.invalidateWarmRepos();
         this.refresh();
