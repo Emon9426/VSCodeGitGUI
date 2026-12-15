@@ -33,6 +33,8 @@ import { buildSystemPrompt, buildUserPrompt, type CommitPromptCtx } from '../ai/
 import { buildFileTree, diffContentUsable, formatEntryList } from '../ai/tree';
 import { buildDiagnosePrompt, maskSecrets } from '../ai/diagnose';
 import { parseFixBlock, validateStep, type FixStepRaw } from '../ai/fixplan';
+import { startupMark } from '../common/startupMark';
+import { startupChannel } from '../startup';
 
 /** Pull 摘要历史保留条数（Issue #51） */
 const PULL_HISTORY_MAX = 5;
@@ -49,7 +51,9 @@ function warmRepos(): Promise<RepoMeta[]> {
     reposWarm = (async () => {
       const executor = await sharedDetect(configured, builtinGitPath());
       // T3：与侧栏树共用同一次仓库发现（in-flight 去重 + 成功缓存）
-      return sharedDiscoverRepos(executor, vscode.workspace.workspaceFolders ?? [], configured);
+      const metas = await sharedDiscoverRepos(executor, vscode.workspace.workspaceFolders ?? [], configured);
+      startupMark('warmup repos ready', { repos: metas.length });
+      return metas;
     })().catch(e => { reposWarm = undefined; throw e; });
   }
   return reposWarm;
@@ -159,6 +163,7 @@ export class GraphPanel {
    */
   static warmup(): void {
     if (GraphPanel.current) return;
+    startupMark('warmup trigger');
     void warmRepos().catch(() => undefined);
   }
 
@@ -196,7 +201,7 @@ export class GraphPanel {
   private t: Translate = createT(this.lang);
   private statusBarItem?: vscode.StatusBarItem;
   private disposed = false;
-  private readonly channel = vscode.window.createOutputChannel('GitBoard');
+  private readonly channel = startupChannel();
   // 工作副本（Commit 功能）
   private lastWorkJson = '';
   private lastWorkEntries?: { staged: FileEntry[]; unstaged: FileEntry[]; conflicts: FileEntry[] };
@@ -317,7 +322,6 @@ export class GraphPanel {
     for (const w of this.watchers.values()) w.dispose();
     this.watchers.clear();
     this.statusBarItem?.dispose();
-    this.channel.dispose();
     GraphPanel.current = undefined;
   }
 
@@ -856,6 +860,7 @@ export class GraphPanel {
    */
   private async handleBootstrap(): Promise<void> {
     this.bootstrapped = true;
+    startupMark('panel ready', { pending: !this.reposResolved });
     const version = String((this.context.extension.packageJSON as any).version ?? '');
     this.postStartView();
     if (this.reposResolved) {
@@ -955,6 +960,7 @@ export class GraphPanel {
     this.repos = await warmRepos();   // Issue #56 预热：activate 期已并行启动，此处通常即刻返回
     for (const r of this.repos) this.roots.set(r.id, r.root);
     this.post({ t: 'reposChanged', repos: this.repos });
+    startupMark('reposChanged', { repos: this.repos.length });
     this.reposResolved = true;
     this.ready = true;
     // 首仓库解析后台接续（Issue #75）：不纳入 reposResolve——闸门等待者（含 RPC）只等
@@ -1025,6 +1031,8 @@ export class GraphPanel {
   private refreshInFlight?: Promise<void>;
   private refreshAgain = false;
   private lastPostedFingerprint?: string;
+  /** C3：[startup] 首个 repoState 时间戳只记一次 */
+  private firstRepoStateMarked = false;
   /** #115：下一轮要带的「落定操作」类型——startOp 在操作成功后强制补推的那一轮 repoState 才带 settledOp；
    *  落在在途轮期间时留到尾随轮（在途轮可能是操作完成前就开始算的旧快照，不能标） */
   private settledOp: OpKind | undefined;
@@ -1135,6 +1143,10 @@ export class GraphPanel {
       if (changed) {
         this.lastPostedFingerprint = fp;
         this.post({ t: 'repoState', state, settledOp });
+        if (!this.firstRepoStateMarked) {
+          this.firstRepoStateMarked = true;
+          startupMark('first repoState', { repo: repoId });
+        }
         this.updateStatusBar();
         GraphPanel.onDidStateChange.fire({
           repoId,

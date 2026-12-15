@@ -2,36 +2,36 @@
  * GitBoard 扩展入口。
  * 活动栏图标行为：视图可见（用户点击图标）时直接打开主界面并收起侧栏。
  *
- * T1 启动任务延后与瘦身：activate 同步段只注册 UI 与命令，不发起任何 git 子进程；
- * 预热/扫描在 STARTUP_DEFER_MS 后（或视图首次可见 / 命令 / 窗口焦点时提前）执行一次。
+ * T1/C1 启动任务分级：activate 同步段只注册 UI 与命令，不发起任何 git 子进程；
+ * 角标扫描激活后立即异步启动（不等待面板预热延后）；面板预热在 WARMUP_DEFER_MS 后
+ * （或视图首次可见 / 命令 / 窗口焦点时提前）执行一次。
  * T2 移除全工作区 `'**'` 递归监听：角标刷新改由侧栏树的按仓库 `.git` 监听 + 工作区文件
- * 事件 + 焦点兜底负责（见 reposTree.ts）。
+ * 事件 + 焦点兜底负责（见 reposTree.ts）。C4：手动刷新强制失效发现缓存并强制重扫。
  */
 import * as vscode from 'vscode';
 import { GraphPanel } from './webview/panel';
 import { ReposTreeProvider } from './webview/reposTree';
-
-const STARTUP_DEFER_MS = 500;
+import { StartupTasks, WARMUP_DEFER_MS } from './common/startupTasks';
+import { resetStartupClock, startupMark } from './common/startupMark';
+import { startupChannel } from './startup';
 
 export function activate(context: vscode.ExtensionContext): void {
+  resetStartupClock();
+  startupMark('activation');
+  const channel = startupChannel();
   const tree = new ReposTreeProvider();
   const treeView = vscode.window.createTreeView('gitboard.repos', { treeDataProvider: tree });
   tree.bindView(treeView);   // 角标数据源：扫描后设置活动栏图标未提交改动数
 
-  // T1：首次发现/角标扫描延后到窗口首帧之后，避免同步栈里 spawn git 拖慢打开
-  let started = false;
-  let startupTimer: NodeJS.Timeout | undefined;
-  const runStartupWork = (): void => {
-    if (started) return;
-    started = true;
-    if (startupTimer) {
-      clearTimeout(startupTimer);
-      startupTimer = undefined;
-    }
-    GraphPanel.warmup();
-    tree.refresh();
-  };
-  startupTimer = setTimeout(runStartupWork, STARTUP_DEFER_MS);
+  // C1：启动任务分级——角标扫描激活后立即异步启动（不阻塞同步栈），面板预热延后 500ms；
+  // 命令/视图可见/窗口焦点可提前触发两者（各自只执行一次）
+  const tasks = new StartupTasks({
+    warmupDelayMs: WARMUP_DEFER_MS,
+    startBadge: () => { startupMark('badge scan triggered'); tree.refreshForStartup(); },
+    startWarmup: () => GraphPanel.warmup(),
+  });
+  tasks.schedule();
+  const runStartupWork = (): void => tasks.triggerAll();
 
   const show = (repoId?: string): GraphPanel => {
     runStartupWork();
@@ -39,12 +39,14 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   context.subscriptions.push(
+    channel,
     treeView,
     tree,
-    { dispose(): void { if (startupTimer) clearTimeout(startupTimer); } },
+    tasks,
     // 提前触发：用户点开活动栏视图（接着打开主界面并收起侧栏）
     treeView.onDidChangeVisibility(e => {
       if (!e.visible) return;
+      if (tree.invalidateDiscoveryIfStale()) tree.refresh();
       runStartupWork();
       GraphPanel.show(context);
       // 收起侧栏，让用户直接看到主界面（closeSidebar 不存在时退化为 toggle）
@@ -56,7 +58,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeWindowState(e => { if (e.focused) runStartupWork(); }),
     vscode.commands.registerCommand('gitboard.open', () => show()),
     vscode.commands.registerCommand('gitboard.openRepo', (repoId: string) => show(repoId)),
-    vscode.commands.registerCommand('gitboard.refreshTree', () => { runStartupWork(); tree.refresh(); }),
+    // C4：手动刷新强制失效发现缓存（含面板 reposWarm）并强制重扫 status
+    vscode.commands.registerCommand('gitboard.refreshTree', () => { tree.refresh({ force: true }); }),
     vscode.commands.registerCommand('gitboard.fetch', () => show().quickOp('fetch')),
     // 拉取（Issue #112）：命令面板与工具栏 Pull 同入口——webview 弹 From 选择器（跨分支拉取）
     vscode.commands.registerCommand('gitboard.pull', () => {
