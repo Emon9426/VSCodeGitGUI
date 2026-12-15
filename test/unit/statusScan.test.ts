@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   StatusScanScheduler,
+  hasCollapsedUntrackedDir,
   invalidateStatus,
   readStatus,
   recordStatus,
@@ -112,5 +113,37 @@ describe('StatusScanScheduler', () => {
     const got: string[] = [];
     await s.scanMany(['a', 'a', 'bad', 'b'], root => got.push(root), { force: true });
     expect(got.sort()).toEqual(['a', 'b']);
+  });
+
+  it('单仓扫描超过预算时超时拒绝并释放 in-flight（C2 成本上限）', async () => {
+    vi.useFakeTimers();
+    try {
+      const scan = vi.fn(() => new Promise<StatusSummary>(() => { /* 永不返回 */ }));
+      const s = new StatusScanScheduler(scan, { ttlMs: 0, timeoutMs: 50 });
+      const p1 = s.scanRepo('C:/ws/a', true);
+      const a1 = expect(p1).rejects.toThrow(/timeout/i);
+      await vi.advanceTimersByTimeAsync(51);
+      await a1;
+      expect(scan).toHaveBeenCalledTimes(1);
+      const p2 = s.scanRepo('C:/ws/a', true);
+      const a2 = expect(p2).rejects.toThrow(/timeout/i);
+      expect(scan).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(51);
+      await a2;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('hasCollapsedUntrackedDir（C2 粗扫折叠未跟踪目录判定）', () => {
+  it('未跟踪目录条目（尾部斜杠）判定为需精确扫描', () => {
+    expect(hasCollapsedUntrackedDir([{ untracked: true, path: 'newdir/' }])).toBe(true);
+    expect(hasCollapsedUntrackedDir([{ untracked: true, path: 'untracked.txt' }, { untracked: true, path: 'newdir/' }])).toBe(true);
+  });
+
+  it('逐文件未跟踪条目与普通改动无需精确扫描', () => {
+    expect(hasCollapsedUntrackedDir([{ untracked: true, path: 'untracked.txt' }, { path: 'base.txt' }])).toBe(false);
+    expect(hasCollapsedUntrackedDir([])).toBe(false);
   });
 });

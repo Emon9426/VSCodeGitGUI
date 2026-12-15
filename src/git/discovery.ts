@@ -43,11 +43,23 @@ let detectInflight: { key: string; p: Promise<GitExecutor> } | undefined;
 let detectCached: { key: string; executor: GitExecutor } | undefined;
 
 /**
- * 共享仓库发现（T3）：侧栏树与主面板共用一次 discover——in-flight 去重 + 成功缓存，
- * 失败不缓存。键 = 配置的 gitPath + 工作区根列表，工作区/配置变化时由调用方失效。
+ * 共享仓库发现（T3/C4）：侧栏树与主面板共用一次 discover——in-flight 去重 + 短期缓存（TTL），
+ * 失败不缓存。键 = 配置的 gitPath + 工作区根列表；超时后自动重探，显式失效由调用方触发。
  */
+export const DISCOVER_TTL_MS = 30_000;
+
+export interface SharedDiscoverOptions {
+  ttlMs?: number;
+  now?: number;
+}
+
+interface DiscoverCacheEntry {
+  metas: RepoMeta[];
+  at: number;
+}
+
 const discoverInflight = new Map<string, Promise<RepoMeta[]>>();
-const discoverCached = new Map<string, RepoMeta[]>();
+const discoverCached = new Map<string, DiscoverCacheEntry>();
 
 function discoverKey(configured: string, workspaceFolders: readonly { uri: { fsPath: string } }[]): string {
   return [configured, ...workspaceFolders.map(f => f.uri.fsPath)].join('\u0000');
@@ -57,15 +69,21 @@ export function sharedDiscoverRepos(
   executor: GitExecutor,
   workspaceFolders: readonly { uri: { fsPath: string } }[],
   configured = '',
+  opts: SharedDiscoverOptions = {},
 ): Promise<RepoMeta[]> {
+  const now = opts.now ?? Date.now();
+  const ttlMs = opts.ttlMs ?? DISCOVER_TTL_MS;
   const key = discoverKey(configured, workspaceFolders);
   const cached = discoverCached.get(key);
-  if (cached) return Promise.resolve(cached);
+  if (cached) {
+    if (now - cached.at <= ttlMs) return Promise.resolve(cached.metas);
+    discoverCached.delete(key);   // 过期：重新探测（会话内新建/删除仓库可被发现）
+  }
   const inflight = discoverInflight.get(key);
   if (inflight) return inflight;
   const p = discoverRepos(executor, workspaceFolders).then(
     metas => {
-      discoverCached.set(key, metas);
+      discoverCached.set(key, { metas, at: opts.now ?? Date.now() });
       discoverInflight.delete(key);
       return metas;
     },
@@ -78,7 +96,7 @@ export function sharedDiscoverRepos(
   return p;
 }
 
-/** 工作区根列表或 gitPath 变化：丢弃共享发现缓存（下次调用重新发现）。 */
+/** 工作区根列表或 gitPath 变化 / 手动刷新 / 焦点兜底：丢弃共享发现缓存（下次调用重新发现）。 */
 export function invalidateSharedDiscover(): void {
   discoverCached.clear();
   discoverInflight.clear();

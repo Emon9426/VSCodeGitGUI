@@ -35,4 +35,17 @@ describe('RepoEntriesModel', () => {
     expect(m.updateRepo({ repoId: 'missing', dirtyCount: 5 })).toBe(false);
     expect(m.totalDirty()).toBe(1);
   });
+
+  it('reset 保留同根旧值（分支/脏数不清零），新增/移除仓库正确增删（C5/CR-03）', () => {
+    const m = new RepoEntriesModel();
+    m.reset([meta('a', 'C:/ws/a'), meta('b', 'C:/ws/b')]);
+    m.applyStatus('C:/ws/a', { branch: 'main', detached: false, dirtyCount: 4 });
+    m.applyStatus('C:/ws/b', { branch: 'dev', detached: false, dirtyCount: 2 });
+    expect(m.totalDirty()).toBe(6);
+    m.reset([meta('a', 'C:/ws/a'), meta('c', 'C:/ws/c')]);
+    expect(m.entries.map(e => e.meta.id)).toEqual(['a', 'c']);
+    expect(m.entries[0]).toMatchObject({ branch: 'main', detached: false, dirty: 4 });
+    expect(m.entries[1].dirty).toBeUndefined();
+    expect(m.totalDirty()).toBe(4);
+  });
 });

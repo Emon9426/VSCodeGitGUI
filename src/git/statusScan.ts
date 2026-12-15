@@ -11,6 +11,23 @@ export interface StatusSummary {
   dirtyCount: number;
 }
 
+/** C2：粗扫（-unormal）结果含折叠的未跟踪目录条目（尾斜杠）时，需精确 -uall 扫描补齐逐文件口径。 */
+export function hasCollapsedUntrackedDir(entries: readonly { untracked?: boolean; path: string }[]): boolean {
+  return entries.some(e => e.untracked === true && e.path.endsWith('/'));
+}
+
+/** C2：单仓扫描超时预算（避免超大仓库无限占用调度槽位）。 */
+export function withTimeout<T>(p: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return p;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`status scan timeout after ${timeoutMs}ms: ${label}`)), timeoutMs);
+    p.then(
+      value => { clearTimeout(timer); resolve(value); },
+      err => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
 /** 缓存键：统一分隔符、去尾斜杠；Windows 盘符路径大小写不敏感。 */
 function keyOf(root: string): string {
   const norm = root.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -59,7 +76,7 @@ export class StatusScanScheduler {
 
   constructor(
     private readonly scan: (root: string) => Promise<StatusSummary>,
-    private readonly opts: { concurrency?: number; ttlMs?: number; now?: () => number } = {},
+    private readonly opts: { concurrency?: number; ttlMs?: number; timeoutMs?: number; now?: () => number } = {},
   ) {}
 
   private now(): number {
@@ -70,7 +87,11 @@ export class StatusScanScheduler {
     return this.opts.ttlMs ?? 3000;
   }
 
-  /** 单仓扫描：TTL 内直接命中共享缓存；同仓并发合并为一次。 */
+  private timeoutMs(): number {
+    return this.opts.timeoutMs ?? 0;
+  }
+
+  /** 单仓扫描：TTL 内直接命中共享缓存；同仓并发合并为一次；超过预算超时拒绝并释放 in-flight。 */
   scanRepo(root: string, force = false): Promise<StatusSummary> {
     if (!force) {
       const hit = readStatus(root, this.ttlMs(), this.now());
@@ -79,7 +100,8 @@ export class StatusScanScheduler {
     const key = keyOf(root);
     const existing = this.inflight.get(key);
     if (existing) return existing;
-    const p = this.scan(root).then(
+    const limited = withTimeout(this.scan(root), this.timeoutMs(), root);
+    const p = limited.then(
       info => {
         recordStatus(root, info, this.now());
         this.inflight.delete(key);

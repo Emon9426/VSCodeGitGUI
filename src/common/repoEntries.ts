@@ -19,9 +19,13 @@ export interface RepoStateInfo {
 export class RepoEntriesModel {
   entries: RepoEntryView[] = [];
 
-  /** 阶段一：发现完成即按顺序出列表（分支/脏数暂缺）。 */
+  /** 阶段一：发现完成即按顺序出列表；同根仓库保留已有分支/脏数，避免整树刷新时角标清零闪烁（C5/CR-03）。 */
   reset(metas: RepoMeta[]): void {
-    this.entries = metas.map(meta => ({ meta }));
+    const prevByRoot = new Map(this.entries.map(e => [e.meta.root, e]));
+    this.entries = metas.map(meta => {
+      const prev = prevByRoot.get(meta.root);
+      return prev ? { meta, branch: prev.branch, detached: prev.detached, dirty: prev.dirty } : { meta };
+    });
   }
 
   /** 阶段二：单仓状态补齐；返回是否命中该仓库。 */
