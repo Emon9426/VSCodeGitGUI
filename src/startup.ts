@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { setStartupSink } from './common/startupMark';
+import { beginStartup, setStartupSink } from './common/startupMark';
 
 let channel: vscode.OutputChannel | undefined;
 
@@ -11,4 +11,11 @@ export function startupChannel(): vscode.OutputChannel {
     setStartupSink(line => target.appendLine(line));
   }
   return channel;
+}
+
+/** 激活入口（C3/CR-07）：先确保输出通道与 sink 就绪，再重置时钟并记录 activation 首行。 */
+export function beginExtensionStartup(now = Date.now()): vscode.OutputChannel {
+  const target = startupChannel();
+  beginStartup(line => target.appendLine(line), now);
+  return target;
 }

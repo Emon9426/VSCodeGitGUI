@@ -2,6 +2,7 @@
  * 启动阶段时间戳（C3）：统一 [startup] 输出格式、相对耗时与 sink 隔离。
  */
 import { describe, expect, it } from 'vitest';
+import * as startupMarkModule from '../../src/common/startupMark';
 import { formatStartupMark, resetStartupClock, setStartupSink, startupMark } from '../../src/common/startupMark';
 
 describe('startupMark（C3 启动阶段时间戳）', () => {
@@ -25,5 +26,18 @@ describe('startupMark（C3 启动阶段时间戳）', () => {
     setStartupSink(() => { throw new Error('boom'); });
     expect(() => startupMark('activation', undefined, 10)).not.toThrow();
     setStartupSink(undefined);
+  });
+
+  it('beginStartup 先注册 sink 再记录 activation，首行不丢失且同一时钟基准（CR-07）', () => {
+    const lines: string[] = [];
+    resetStartupClock(123);
+    setStartupSink(undefined);   // 模拟激活前无 sink：旧写法先打点会被静默丢弃
+    const begin = (startupMarkModule as any).beginStartup as ((attach: (line: string) => void, now?: number) => void) | undefined;
+    expect(typeof begin).toBe('function');
+    begin!((line: string) => lines.push(line), 5000);
+    expect(lines).toEqual(['[startup] +0ms activation']);
+    startupMark('badge set', { value: 1 }, 5250);
+    setStartupSink(undefined);
+    expect(lines).toEqual(['[startup] +0ms activation', '[startup] +250ms badge set value=1']);
   });
 });

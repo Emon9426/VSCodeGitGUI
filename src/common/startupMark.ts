@@ -15,6 +15,16 @@ export function resetStartupClock(now = Date.now()): void {
   epochMs = now;
 }
 
+/**
+ * 激活入口（C3/CR-07）：先绑定输出 sink，再重置时钟并记录 activation 首行。
+ * 顺序由本函数保证，避免先打点后注册 sink 导致首行被静默丢弃。
+ */
+export function beginStartup(attachSink: StartupSink, now = Date.now()): void {
+  setStartupSink(attachSink);
+  resetStartupClock(now);
+  startupMark('activation', undefined, now);
+}
+
 export function formatStartupMark(label: string, extra?: Record<string, unknown>, elapsedMs = 0): string {
   const parts = [`[startup] +${Math.max(0, Math.round(elapsedMs))}ms`, label];
   if (extra) {

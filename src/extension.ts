@@ -12,13 +12,11 @@ import * as vscode from 'vscode';
 import { GraphPanel } from './webview/panel';
 import { ReposTreeProvider } from './webview/reposTree';
 import { StartupTasks, WARMUP_DEFER_MS } from './common/startupTasks';
-import { resetStartupClock, startupMark } from './common/startupMark';
-import { startupChannel } from './startup';
+import { startupMark } from './common/startupMark';
+import { beginExtensionStartup } from './startup';
 
 export function activate(context: vscode.ExtensionContext): void {
-  resetStartupClock();
-  startupMark('activation');
-  const channel = startupChannel();
+  const channel = beginExtensionStartup();
   const tree = new ReposTreeProvider();
   const treeView = vscode.window.createTreeView('gitboard.repos', { treeDataProvider: tree });
   tree.bindView(treeView);   // 角标数据源：扫描后设置活动栏图标未提交改动数
